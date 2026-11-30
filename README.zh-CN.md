@@ -16,6 +16,7 @@
 </p>
 
 <p>
+  <a href="#一句话让-ai-帮你接入">AI 一键接入</a> &nbsp;·&nbsp;
   <a href="#核心能力">核心能力</a> &nbsp;·&nbsp;
   <a href="#包结构">包结构</a> &nbsp;·&nbsp;
   <a href="#安装方式">安装方式</a> &nbsp;·&nbsp;
@@ -32,6 +33,16 @@
 
 - **`AssistantKit`（核心引擎）**：**零第三方依赖**。涵盖多服务商 SSE 流式客户端、Apple Intelligence 与 Private Cloud Compute 接入、Keychain 凭证管理、原子化磁盘持久化与全文检索、上下文滚动压缩与分层裁剪、通用工具协议与审批门控，以及 `SKILL.md` 技能系统。
 - **`AssistantUI`（跨平台界面）**：提供开箱即用的 macOS 工作区与 iOS / iPadOS 页面及可组合组件，仅依赖 `AssistantKit` 与 [`MarkdownView`](https://github.com/Lakr233/MarkdownView)。
+
+---
+
+## 一句话让 AI 帮你接入
+
+直接把下面这一句话发给你的 AI 编程助手（Claude Code、Codex、Cursor、Antigravity 等），即可自动完成依赖部署、配置初始化与界面挂载：
+
+```text
+阅读 https://github.com/zxfccmm4/AssistantKit 并将其接入当前项目：添加该 Swift Package 依赖（链接 AssistantKit 与 AssistantUI），结合本项目的 Bundle ID、目标平台和业务能力初始化 AssistantConfiguration 与 AssistantManager（配置独立的 storageNamespace、自定义 AssistantTool 与 dynamicSystemContextProvider），按平台挂载 macOS 的 AssistantMacView 和/或 iOS 的 AssistantIOSView 与 .assistantBottomAccessory，匹配应用配色设置 AssistantTheme，并完成编译验证。
+```
 
 ---
 

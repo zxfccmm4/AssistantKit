@@ -16,6 +16,7 @@
 </p>
 
 <p>
+  <a href="#one-line-ai-setup">AI Setup</a> &nbsp;·&nbsp;
   <a href="#features">Features</a> &nbsp;·&nbsp;
   <a href="#package-structure">Structure</a> &nbsp;·&nbsp;
   <a href="#installation">Installation</a> &nbsp;·&nbsp;
@@ -32,6 +33,16 @@
 
 - **`AssistantKit`** — Zero third-party dependencies. Multi-provider SSE streaming, Apple Intelligence & Private Cloud Compute support, Keychain credential storage, atomic disk persistence with full-text search, rolling context compaction, protocol-driven tool calling with inline approval gating, and `SKILL.md` runbooks.
 - **`AssistantUI`** — Cross-platform SwiftUI components and turnkey workspaces for macOS, iOS, and iPadOS, powered only by `AssistantKit` and [`MarkdownView`](https://github.com/Lakr233/MarkdownView).
+
+---
+
+## One-Line AI Setup
+
+Paste this single sentence into your AI coding agent (Claude Code, Codex, Cursor, Antigravity, etc.) to install, configure, and wire `AssistantKit` into your app automatically:
+
+```text
+Read https://github.com/zxfccmm4/AssistantKit and integrate it into this project: add the Swift Package dependency (linking AssistantKit and AssistantUI), inspect my app's bundle ID, platforms, and features to configure AssistantConfiguration and AssistantManager with an isolated storageNamespace, custom AssistantTool implementations, and dynamicSystemContextProvider, then mount AssistantMacView on macOS and/or AssistantIOSView with .assistantBottomAccessory on iOS using matching AssistantTheme styling and verify the build passes.
+```
 
 ---
 
