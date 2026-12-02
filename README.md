@@ -124,7 +124,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", branch: "main"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.1.0"),
 ]
 ```
 
