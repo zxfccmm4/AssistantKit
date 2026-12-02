@@ -211,7 +211,7 @@ public struct AssistantIOSProviderEditorView: View {
                             baseURL = next.defaultBaseURL
                             appendV1 = next.defaultAppendV1Suffix
                             model = next.defaultModel
-                            apiKey = next.defaultAuthToken ?? ""
+                            apiKey = ""
                             discoveredModels = next.recommendedModels
                         }
                     }
@@ -248,11 +248,14 @@ public struct AssistantIOSProviderEditorView: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1)
-                    if kind.requiresAPIKey {
-                        SecureField(String(localized: "API Key", bundle: .module), text: $apiKey)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
+                    SecureField(
+                        kind.requiresAPIKey
+                            ? String(localized: "API Key", bundle: .module)
+                            : String(localized: "API Key (optional)", bundle: .module),
+                        text: $apiKey
+                    )
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                     TextField(String(localized: "Custom User-Agent (optional)", bundle: .module), text: $customUserAgent)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -380,7 +383,7 @@ public struct AssistantIOSProviderEditorView: View {
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             do {
-                let fetched = try await store.fetchModels(for: cfg, apiKeyOverride: keyOverride.isEmpty ? nil : keyOverride)
+                let fetched = try await store.fetchModels(for: cfg, apiKeyOverride: keyOverride)
                 if !fetched.isEmpty {
                     discoveredModels = fetched
                     if model.isEmpty { model = fetched[0] }
@@ -398,7 +401,7 @@ public struct AssistantIOSProviderEditorView: View {
         let cfg = draftConfig()
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let result = await store.testConnection(for: cfg, apiKeyOverride: keyOverride.isEmpty ? nil : keyOverride)
+            let result = await store.testConnection(for: cfg, apiKeyOverride: keyOverride)
             testResult = result
             if !result.discoveredModels.isEmpty {
                 discoveredModels = result.discoveredModels

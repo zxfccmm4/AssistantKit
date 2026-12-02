@@ -295,9 +295,12 @@ private struct AssistantMacProviderEditor: View {
                 TextField(String(localized: "Name", bundle: .module), text: $name)
                 TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
                 Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1)
-                if config.kind.requiresAPIKey {
-                    SecureField(String(localized: "API Key", bundle: .module), text: $apiKey)
-                }
+                SecureField(
+                    config.kind.requiresAPIKey
+                        ? String(localized: "API Key", bundle: .module)
+                        : String(localized: "API Key (optional)", bundle: .module),
+                    text: $apiKey
+                )
                 TextField(String(localized: "Custom User-Agent (optional)", bundle: .module), text: $customUserAgent)
                 Toggle(String(localized: "Enabled", bundle: .module), isOn: $isEnabled)
             }
@@ -385,28 +388,33 @@ private struct AssistantMacProviderEditor: View {
         testResult = nil
     }
 
-    private func saveChanges() {
+    private func draftConfig() -> AIProviderConfig {
         var updated = config
         updated.name = name
         updated.baseURL = baseURL
         updated.appendV1Suffix = appendV1
         updated.model = model
         updated.isEnabled = isEnabled
-        updated.customUserAgent = customUserAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : customUserAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUA = customUserAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.customUserAgent = trimmedUA.isEmpty ? nil : trimmedUA
         updated.customIcon = customIcon
-        try? store.updateProvider(updated, apiKey: apiKey)
+        return updated
+    }
+
+    private func saveChanges() {
+        try? store.updateProvider(draftConfig(), apiKey: apiKey)
     }
 
     private func runConnectionTest() {
-        saveChanges()
+        let target = draftConfig()
+        try? store.updateProvider(target, apiKey: apiKey)
         isTesting = true
         testResult = nil
-        let target = previewConfig
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let result = await store.testConnection(
                 for: target,
-                apiKeyOverride: keyOverride.isEmpty ? nil : keyOverride
+                apiKeyOverride: keyOverride
             )
             testResult = result
             isTesting = false
@@ -445,16 +453,19 @@ private struct AssistantMacAddProviderSheet: View {
                     baseURL = next.defaultBaseURL
                     appendV1 = next.defaultAppendV1Suffix
                     model = next.defaultModel
-                    apiKey = next.defaultAuthToken ?? ""
+                    apiKey = ""
                 }
 
                 TextField(String(localized: "Name", bundle: .module), text: $name)
                 TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
                 Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1)
                 TextField(String(localized: "Model ID", bundle: .module), text: $model)
-                if selectedKind.requiresAPIKey {
-                    SecureField(String(localized: "API Key", bundle: .module), text: $apiKey)
-                }
+                SecureField(
+                    selectedKind.requiresAPIKey
+                        ? String(localized: "API Key", bundle: .module)
+                        : String(localized: "API Key (optional)", bundle: .module),
+                    text: $apiKey
+                )
             }
             .formStyle(.grouped)
 
