@@ -80,9 +80,9 @@
 - **`SKILL.md` 技能体系**：`SkillMDParser` 与 `AssistantSkillStore` 支持解析 YAML Frontmatter（`name`、`description`、`version`、`category`），可从纯文本、本地文件或 GitHub 链接导入（自动转换 `blob` / `tree` 为 `raw.githubusercontent.com`），支持按会话钉选技能，并通过内置 `LoadSkillTool` 按需渐进加载完整指令。
 
 ### 开箱即用的跨平台 `AssistantUI`
-- **macOS 完整工作区**：`AssistantMacView` 内置可拖拽缩放与折叠的侧边栏（`AssistantMacSidebar`）、顶部模型切换气泡（`AssistantMacProviderModelPopover`）、上下文用量气泡（`AssistantMacContextUsagePopover`）、引导配置页与欢迎卡片、服务商管理弹窗（`AssistantMacProvidersSheet`）与技能管理弹窗（`AssistantMacSkillsSheet`）。
-- **iOS / iPadOS 完整界面**：包含 `AssistantIOSView`、按时间分组的会话历史页（`AssistantIOSHistoryView`）、服务商列表与编辑页（`AssistantIOSProvidersView`、`AssistantIOSProviderEditorView`）、模型选择弹窗（`AssistantIOSModelPickerSheet`）、技能管理页（`AssistantIOSSkillsView`），以及面向 iOS 26.1+ 的 `TabView` 底部悬浮助手条 `.assistantBottomAccessory(...)`。
-- **可自由组合的基础组件**：虚拟滚动消息列表 `AssistantTranscriptView`（已定稿消息与实时流式尾部隔离渲染）、`ActivitySummaryRow`、`AssistantOperationCardView`、执行轨迹弹窗 `AssistantTraceSheetView`、统一输入框 `UnifiedComposerView`、内联审批卡片 `ToolApprovalCardView`、流式 Markdown 视图 `AssistantMarkdownView`（支持代码块扩展动作）、内置 9 家服务商 SVG 图标与自定义图标选择器 `AIProviderIconPickerSheet`，以及基于 Metal GPU 的流沙消散删除动效（`AssistantDisintegrationController`）。
+- **macOS 完整工作区**：`AssistantMacView` 内置毛玻璃可拖拽缩放与折叠的侧边栏（`AssistantMacSidebar` + `AssistantSidebarResizeHandle`）、顶部品牌图标与模型切换气泡（`AssistantMacProviderModelPopover`）、环形上下文用量气泡（`AssistantMacContextUsagePopover`）、多品牌引导页与 2×2 悬停上浮欢迎卡片（`AssistantMacSetupView`、`AssistantMacWelcomeView`）、双栏主从服务商管理弹窗（`AssistantMacProvidersSheet` + `AssistantMacModelPresetsPopover`）与卡片式技能管理弹窗（`AssistantMacSkillsSheet`）。
+- **iOS / iPadOS 完整界面**：包含 `AssistantIOSView`、可复用半屏助手（`AssistantIOSCopilotSheet`）、按时间分组的会话历史页（`AssistantIOSHistoryView`）、带双列快速添加品牌卡片的服务商管理与编辑页（`AssistantIOSProvidersView`、`AssistantIOSProviderEditorView`）、按厂商自动分组的可搜索模型选择器（`AssistantIOSModelPickerSheet`、`AssistantIOSVendorModelPickerSheet`）、技能浏览与操作手册详情页（`AssistantIOSSkillsView`），以及面向 iOS 26.1+ 的 Liquid Glass 底部悬浮助手条 `.assistantBottomAccessory(...)`。
+- **可自由组合的基础组件**：虚拟滚动消息列表 `AssistantTranscriptView`（已定稿消息与实时流式尾部隔离渲染）、`ActivitySummaryRow`、`AssistantOperationCardView`、实时刷新的执行轨迹弹窗 `AssistantTraceSheetView`、原文查看弹窗 `AssistantRawMessageSheetView`、`AssistantErrorRowView`、`ShimmerThinkingText`、FlowDown 风格统一输入框 `UnifiedComposerView`（含 `QuickSettingBarView` 与脉动 `AssistantSendStopButton`）、原位弹簧变形审批卡片 `ToolApprovalCardView`、带 LRU 缓存的流式 Markdown 视图 `AssistantMarkdownView`（支持代码块扩展动作）、内置 9 家服务商 SVG 图标与自定义图标选择器 `AIProviderIconPickerSheet`，以及基于 Metal GPU 的流沙消散删除动效（`AssistantDisintegrationController`）。
 
 ---
 
@@ -383,7 +383,7 @@ category: general
 
 ## 多语言支持
 
-`AssistantKit`（129 条词条）与 `AssistantUI`（186 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
+`AssistantKit`（129 条词条）与 `AssistantUI`（322 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
 
 - 英语（`en`）
 - 简体中文（`zh-Hans`）

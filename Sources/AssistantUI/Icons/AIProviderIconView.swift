@@ -183,34 +183,65 @@ public nonisolated struct AIBrandAssetChoice: Identifiable, Hashable, Sendable {
 
 // MARK: - Cross-Platform Badge & Inline Icons
 
+public nonisolated enum AIProviderBadgeSize: Sendable {
+    case compact
+    case regular
+    case large
+
+    public var points: CGFloat {
+        switch self {
+        case .compact: 24
+        case .regular: 32
+        case .large: 46
+        }
+    }
+}
+
 public struct AIProviderBadgeView: View {
     let source: AIProviderIconSource
     var size: CGFloat
     var isAppleIntelligence: Bool
+    var isDimmed: Bool
 
-    public init(config: AIProviderConfig, size: CGFloat = 28) {
+    public init(config: AIProviderConfig, size: CGFloat = 28, isDimmed: Bool = false) {
         self.source = AIProviderIconSource.resolve(for: config)
         self.size = size
         self.isAppleIntelligence = false
+        self.isDimmed = isDimmed
     }
 
-    public init(kind: AIProviderKind, size: CGFloat = 28) {
+    public init(kind: AIProviderKind, size: CGFloat = 28, isDimmed: Bool = false) {
         self.source = AIProviderIconSource.resolve(for: kind)
         self.size = size
         self.isAppleIntelligence = false
+        self.isDimmed = isDimmed
     }
 
-    public init(selection: AIActiveSelection, providerStore: AIProviderStore, size: CGFloat = 28) {
+    public init(selection: AIActiveSelection, providerStore: AIProviderStore, size: CGFloat = 28, isDimmed: Bool = false) {
         let resolved = AIProviderIconSource.from(selection: selection, store: providerStore)
         self.source = resolved
         self.size = size
         self.isAppleIntelligence = (resolved == .appleIntelligence)
+        self.isDimmed = isDimmed
     }
 
-    public init(source: AIProviderIconSource, size: CGFloat = 28, isAppleIntelligence: Bool = false) {
+    public init(source: AIProviderIconSource, size: CGFloat = 28, isAppleIntelligence: Bool = false, isDimmed: Bool = false) {
         self.source = source
         self.size = size
         self.isAppleIntelligence = isAppleIntelligence || (source == .appleIntelligence)
+        self.isDimmed = isDimmed
+    }
+
+    public init(config: AIProviderConfig, badgeSize: AIProviderBadgeSize, isDimmed: Bool = false) {
+        self.init(config: config, size: badgeSize.points, isDimmed: isDimmed)
+    }
+
+    public init(kind: AIProviderKind, badgeSize: AIProviderBadgeSize, isDimmed: Bool = false) {
+        self.init(kind: kind, size: badgeSize.points, isDimmed: isDimmed)
+    }
+
+    public init(source: AIProviderIconSource, badgeSize: AIProviderBadgeSize, isDimmed: Bool = false) {
+        self.init(source: source, size: badgeSize.points, isDimmed: isDimmed)
     }
 
     private var glyphSize: CGFloat {
@@ -274,6 +305,7 @@ public struct AIProviderBadgeView: View {
                 }
             }
         }
+        .opacity(isDimmed ? 0.45 : 1)
     }
 }
 

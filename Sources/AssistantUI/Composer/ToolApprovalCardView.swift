@@ -2,252 +2,270 @@
 //  ToolApprovalCardView.swift
 //  AssistantUI
 //
-//  Replaces the chat composer cleanly whenever a tool awaits approval,
-//  rendering every parameter completely without truncation.
+//  FlowDown-style in-place Tool Approval card:
+//  - Renders inside the composer card container when a tool awaits approval.
+//  - Displays tool icon, title, source, color-coded risk badge, risk warnings,
+//    "Why" pill + model reason, target chips with live green dot, scrollable
+//    full command/parameters (with Raw JSON toggle), and fixed decision footer
+//    (`Don't Allow`, optional `Allow 1 Hour`, and `Allow` / `Allow Destructive`).
 //
 
 import AssistantKit
 import SwiftUI
 
 public struct ToolApprovalCardView: View {
-    let request: AssistantApprovalRequest
-    let onDecision: (AssistantApprovalDecision) -> Void
+    public let request: AssistantApprovalRequest
+    public let compact: Bool
+    public let onDecision: (AssistantApprovalDecision) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.assistantTheme) private var theme
     @State private var showRawArguments = false
 
     public init(
         request: AssistantApprovalRequest,
+        compact: Bool = false,
         onDecision: @escaping (AssistantApprovalDecision) -> Void
     ) {
         self.request = request
+        self.compact = compact
         self.onDecision = onDecision
     }
 
-    private var parameterRows: [ToolArgumentLabel.Row] {
-        ToolArgumentLabel.rows(of: request.argumentsJSON, order: request.argumentOrder, title: request.title)
+    private var riskTint: Color {
+        switch request.risk.level {
+        case .readOnly: .green
+        case .modify: .orange
+        case .destructive: .red
+        }
     }
 
-    private var riskAccent: Color {
-        switch request.risk.level {
-        case .destructive: .red
-        case .modify: .orange
-        case .readOnly: .blue
+    private var extraArgumentRows: [ToolArgumentLabel.Row] {
+        let rows = ToolArgumentLabel.rows(
+            of: request.argumentsJSON,
+            order: request.argumentOrder,
+            title: request.title
+        )
+        let trimmedDetail = request.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rows.filter { row in
+            if row.label == ToolArgumentLabel.known("reason") { return false }
+            if !trimmedDetail.isEmpty && row.value.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedDetail {
+                return false
+            }
+            return true
         }
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headerRow
-
-            if let reason = request.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "text.quote")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 1)
-                    Text(reason)
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(0.045))
-                )
-            }
-
-            if showRawArguments {
-                rawJSONBlock
-            } else {
-                parametersBlock
-            }
-
-            if !request.risk.reasons.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(request.risk.reasons, id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(request.isDestructive ? .red : .orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-
-            actionButtons
-        }
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(request.isDestructive ? Color.red.opacity(0.05) : Color.orange.opacity(0.045))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            (request.isDestructive ? Color.red : Color.orange).opacity(0.32),
-                            lineWidth: 1.25
-                        )
-                )
-        }
-    }
-
-    private var headerRow: some View {
-        HStack(alignment: .center, spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(riskAccent.opacity(0.16))
-                    .frame(width: 30, height: 30)
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            // Header: Icon + Title + Source + Risk Badge + Raw JSON toggle
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: request.isDestructive ? "exclamationmark.shield.fill" : request.icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(riskAccent)
-            }
+                    .font(.system(size: compact ? 13 : 15, weight: .semibold))
+                    .foregroundStyle(riskTint)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(request.title)
-                        .font(.callout.weight(.semibold))
+                        .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if request.isDestructive {
-                        Text(String(localized: "High Risk", bundle: .module))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.red.opacity(0.14)))
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    Text(request.toolName)
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
                     if let source = request.source, !source.isEmpty {
-                        Text("·")
-                            .foregroundStyle(.tertiary)
                         Text(source)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
-            }
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
-            if !request.argumentsJSON.isEmpty, request.argumentsJSON != "{}" {
-                Button {
-                    showRawArguments.toggle()
-                } label: {
-                    Image(systemName: showRawArguments ? "list.bullet.rectangle" : "curlybraces")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(6)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                if !request.argumentsJSON.isEmpty, request.argumentsJSON != "{}" {
+                    Button {
+                        showRawArguments.toggle()
+                    } label: {
+                        Image(systemName: showRawArguments ? "list.bullet.rectangle" : "curlybraces")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(showRawArguments
+                        ? String(localized: "Show Formatted Parameters", bundle: .module)
+                        : String(localized: "Show Raw JSON", bundle: .module))
                 }
-                .buttonStyle(.plain)
-                .help(showRawArguments
-                    ? String(localized: "Show Formatted Parameters", bundle: .module)
-                    : String(localized: "Show Raw JSON", bundle: .module))
-            }
-        }
-    }
 
-    @ViewBuilder
-    private var parametersBlock: some View {
-        let rows = parameterRows
-        if rows.isEmpty {
-            if !request.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(request.detail)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
-                    )
+                Text(request.risk.level.localizedLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(riskTint)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(riskTint.opacity(colorScheme == .dark ? 0.22 : 0.14), in: Capsule())
             }
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(rows) { row in
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let label = row.label, !label.isEmpty {
-                                Text(label)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+
+            // Risk classifier reasons
+            if !request.risk.reasons.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: request.isDestructive ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(riskTint)
+                        .padding(.top, 1.5)
+                    Text(request.risk.reasons.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(request.isDestructive ? riskTint : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            // Model-supplied `reason`
+            if let reason = request.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(String(localized: "Why", bundle: .module))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                    Text(reason)
+                        .font(compact ? .caption : .callout)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            // Target Chips
+            if !request.targets.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(request.targets, id: \.self) { target in
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                Text(target)
+                                    .font(.caption2.monospaced().weight(.medium))
+                                    .foregroundStyle(.primary)
                             }
-                            Text(row.value)
-                                .font(row.isMonospaced ? .system(.caption, design: .monospaced) : .caption)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            // Scrollable Command / Parameter Detail Block (bounded height, never truncated)
+            let trimmedDetail = request.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            if showRawArguments {
+                ScrollView {
+                    Text(request.argumentsJSON)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .frame(maxHeight: compact ? 150 : 210)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(riskTint.opacity(0.22), lineWidth: 0.5)
+                )
+            } else if !trimmedDetail.isEmpty || !extraArgumentRows.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !trimmedDetail.isEmpty {
+                            Text(trimmedDetail)
+                                .font(.system(compact ? .caption2 : .caption, design: .monospaced))
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+
+                        if !extraArgumentRows.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(extraArgumentRows) { row in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if let label = row.label {
+                                            Text(label)
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(row.value)
+                                            .font(row.isMonospaced ? .system(.caption2, design: .monospaced) : .caption)
+                                            .foregroundStyle(.primary)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .padding(.top, trimmedDetail.isEmpty ? 0 : 4)
+                        }
                     }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(10)
+                .frame(maxHeight: compact ? 150 : 210)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(riskTint.opacity(0.22), lineWidth: 0.5)
+                )
             }
-            .frame(maxHeight: 220)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
-        }
-    }
 
-    private var rawJSONBlock: some View {
-        ScrollView {
-            Text(request.argumentsJSON)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-        }
-        .frame(maxHeight: 220)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-    }
-
-    private var actionButtons: some View {
-        HStack(spacing: 8) {
-            Button(role: .destructive) {
-                onDecision(.deny)
-            } label: {
-                Label(String(localized: "Deny", bundle: .module), systemImage: "xmark")
-                    .font(.caption.weight(.semibold))
-            }
-            .buttonStyle(.bordered)
-            .keyboardShortcut(.escape, modifiers: [])
-
-            Spacer(minLength: 4)
-
-            if request.allowsOneHourTrust, !request.isDestructive {
-                Button {
-                    onDecision(.approveForOneHour)
+            // Fixed Decision Footer
+            HStack(spacing: 8) {
+                Button(role: .destructive) {
+                    onDecision(.deny)
                 } label: {
-                    Text(String(localized: "Allow for 1 Hour", bundle: .module))
-                        .font(.caption.weight(.medium))
+                    Text(String(localized: "Don't Allow", bundle: .module))
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: compact ? .infinity : nil)
                 }
                 .buttonStyle(.bordered)
-            }
+                .controlSize(compact ? .small : .regular)
+                #if os(macOS)
+                .keyboardShortcut(.escape, modifiers: [])
+                #endif
 
-            Button {
-                onDecision(.approve)
-            } label: {
-                Label(String(localized: "Allow", bundle: .module), systemImage: "checkmark")
+                if request.allowsOneHourTrust, !request.isDestructive {
+                    Button {
+                        onDecision(.approveForOneHour)
+                    } label: {
+                        Text(String(localized: "Allow 1 Hour", bundle: .module))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(compact ? .small : .regular)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    onDecision(.approve)
+                } label: {
+                    Label(
+                        request.isDestructive
+                            ? String(localized: "Allow Destructive", bundle: .module)
+                            : String(localized: "Allow", bundle: .module),
+                        systemImage: request.isDestructive ? "exclamationmark.triangle.fill" : "checkmark"
+                    )
                     .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(request.isDestructive ? .red : theme.accentColor)
+                .controlSize(compact ? .small : .regular)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(request.isDestructive ? .red : .accentColor)
+            .padding(.top, 2)
         }
+        .padding(compact ? 11 : 14)
     }
 }

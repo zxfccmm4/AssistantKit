@@ -2,21 +2,36 @@
 //  AssistantMacWorkspace.swift
 //  AssistantUI
 //
-//  Drop-in macOS workspace combining collapsible conversation sidebar,
-//  top bar with model switcher & context usage, setup/welcome cards, virtual
-//  transcript, and unified composer with host customization slots.
+//  Full-featured drop-in macOS AI Assistant workspace:
+//  - Inset frosted-glass collapsible conversation sidebar with hover resize handle
+//  - Unified top toolbar with history activity badge, brand-rich provider/model
+//    switcher pill, context usage ring pill, inline steps toggle, pinned skills
+//    indicator, providers sheet trigger, and conversation actions menu
+//  - Onboarding setup hero with featured multi-provider brand icon strip
+//  - Rich welcome screen with radial accent glow halo, context pills, 2×2
+//    hover-lift prompt cards, and horizontal Quick Skills chips
+//  - Isolated canvas body (keeps toolbar & sidebar cold during streaming)
+//  - Floating composer dock with live pulsing operation strip and removable
+//    pinned skills context ribbon
 //
 
 import AssistantKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 #if os(macOS)
+import AppKit
 
-// MARK: - macOS Onboarding / Welcome
+// MARK: - macOS Onboarding Setup Hero
 
 public struct AssistantMacSetupView: View {
+    @Environment(\.assistantTheme) private var theme
     @Bindable var assistant: AssistantManager
     let onOpenProviders: () -> Void
+
+    private let featuredBrands: [AIProviderKind] = [
+        .anthropic, .openAI, .gemini, .deepSeek, .openRouter, .ollama,
+    ]
 
     public init(assistant: AssistantManager, onOpenProviders: @escaping () -> Void) {
         self.assistant = assistant
@@ -24,56 +39,82 @@ public struct AssistantMacSetupView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 18) {
-            AIProviderBadgeView(
-                selection: assistant.effectiveSelection(),
-                providerStore: assistant.providerStore,
-                size: 56
-            )
+        ScrollView {
+            VStack(spacing: 22) {
+                Spacer(minLength: 48)
 
-            VStack(spacing: 6) {
-                Text(assistant.configuration.assistantName)
-                    .font(.title2.weight(.semibold))
-                Text(String(localized: "Configure Apple Intelligence or add a remote AI provider to start chatting.", bundle: .module))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-            }
+                VStack(spacing: 16) {
+                    HStack(spacing: 10) {
+                        AIProviderBadgeView(source: .appleIntelligence, badgeSize: .regular)
+                        ForEach(featuredBrands) { brand in
+                            AIProviderBadgeView(kind: brand, badgeSize: .regular)
+                        }
+                    }
+                    .assistantPop()
 
-            Button {
-                onOpenProviders()
-            } label: {
-                Label(String(localized: "Configure AI Providers…", bundle: .module), systemImage: "slider.horizontal.3")
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+                    VStack(spacing: 6) {
+                        Text(String(localized: "Configure an AI Provider", bundle: .module))
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(.primary)
 
-            if !assistant.configuration.privacyFootnote.isEmpty {
-                Text(assistant.configuration.privacyFootnote)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+                        Text(String(localized: "Configure Apple Intelligence or add a remote AI provider to start chatting.", bundle: .module))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 460)
+                    }
+
+                    Button {
+                        onOpenProviders()
+                    } label: {
+                        Label(String(localized: "Configure AI Providers…", bundle: .module), systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .padding(.top, 4)
+
+                    if !assistant.configuration.privacyFootnote.isEmpty {
+                        Label(assistant.configuration.privacyFootnote, systemImage: "lock.shield")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
+                    }
+                }
+                .padding(.horizontal, 36)
+                .padding(.vertical, 32)
+                .assistantCard(padding: 0, radius: 18)
+                .frame(maxWidth: 560)
+
+                Spacer(minLength: 40)
             }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
+// MARK: - macOS Rich Welcome Screen
+
 public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
+    @Environment(\.assistantTheme) private var theme
     @Bindable var assistant: AssistantManager
     let onSelectPrompt: (AssistantPromptPreset) -> Void
+    let onTapModel: (() -> Void)?
+    let onTapSkills: (() -> Void)?
     let subtitleContent: () -> SubtitleContent
 
     public init(
         assistant: AssistantManager,
         onSelectPrompt: @escaping (AssistantPromptPreset) -> Void,
+        onTapModel: (() -> Void)? = nil,
+        onTapSkills: (() -> Void)? = nil,
         @ViewBuilder subtitleContent: @escaping () -> SubtitleContent
     ) {
         self.assistant = assistant
         self.onSelectPrompt = onSelectPrompt
+        self.onTapModel = onTapModel
+        self.onTapSkills = onTapSkills
         self.subtitleContent = subtitleContent
     }
 
@@ -81,61 +122,152 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
         assistant.configuration.defaultWelcomePrompts
     }
 
+    private var quickSkills: [AssistantSkill] {
+        let pinnedIDs = assistant.pinnedSkillIDs
+        let enabled = assistant.skillStore.enabledSkills
+        let pinned = enabled.filter { pinnedIDs.contains($0.id) }
+        let others = enabled.filter { !pinnedIDs.contains($0.id) }
+        return Array((pinned + others).prefix(6))
+    }
+
+    private static var cardTints: [Color] {
+        [
+            AssistantTheme.successColor,
+            .orange,
+            AssistantTheme.secondarySeriesColor,
+            .purple,
+        ]
+    }
+
     public var body: some View {
         ScrollView {
-            VStack(spacing: 22) {
-                VStack(spacing: 8) {
-                    AIProviderBadgeView(
-                        selection: assistant.effectiveSelection(),
-                        providerStore: assistant.providerStore,
-                        size: 48
-                    )
-                    Text(assistant.configuration.assistantName)
-                        .font(.title2.weight(.semibold))
-                    subtitleContent()
+            VStack(spacing: 26) {
+                Spacer(minLength: 26)
+
+                VStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [theme.accentColor.opacity(0.22), theme.accentColor.opacity(0.0)],
+                                    center: .center,
+                                    startRadius: 8,
+                                    endRadius: 42
+                                )
+                            )
+                            .frame(width: 80, height: 80)
+
+                        AIProviderBadgeView(
+                            selection: assistant.effectiveSelection(),
+                            providerStore: assistant.providerStore,
+                            size: 48
+                        )
+                    }
+                    .assistantPop()
+
+                    VStack(spacing: 5) {
+                        Text(assistant.configuration.assistantName)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .assistantRise(0)
+
+                        subtitleContent()
+                            .assistantRise(1)
+                    }
+
+                    if let onTapModel {
+                        Button(action: onTapModel) {
+                            HStack(spacing: 6) {
+                                AIProviderInlineIcon(
+                                    selection: assistant.effectiveSelection(),
+                                    providerStore: assistant.providerStore,
+                                    size: 13
+                                )
+                                let model = assistant.activeModelLabel()
+                                Text(model.isEmpty ? assistant.activeProviderLabel : model)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                            .background(AssistantCardBackground(radius: 999))
+                        }
+                        .buttonStyle(.plain)
+                        .assistantRise(2)
+                    }
                 }
-                .padding(.top, 24)
 
                 if !prompts.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                        ForEach(prompts) { preset in
-                            Button {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12),
+                        ],
+                        spacing: 12
+                    ) {
+                        ForEach(Array(prompts.enumerated()), id: \.element.id) { index, preset in
+                            let tint = Self.cardTints[index % Self.cardTints.count]
+                            AssistantMacQuickPromptCard(
+                                title: preset.title,
+                                subtitle: preset.subtitle,
+                                icon: preset.systemImage,
+                                tint: tint
+                            ) {
                                 onSelectPrompt(preset)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: preset.systemImage)
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(Color.accentColor)
-                                        Text(preset.title)
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(1)
-                                    }
-                                    Text(preset.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(14)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color.primary.opacity(0.045))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                                        )
-                                )
                             }
-                            .buttonStyle(.plain)
+                            .assistantRise(index + 2)
                         }
                     }
-                    .frame(maxWidth: 660)
+                    .frame(maxWidth: 740)
                 }
+
+                if !quickSkills.isEmpty {
+                    VStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            AssistantCapsLabel(String(localized: "Skills", bundle: .module))
+                            Spacer()
+                            if let onTapSkills {
+                                Button(action: onTapSkills) {
+                                    HStack(spacing: 3) {
+                                        Text(String(localized: "Browse all (\(assistant.skillStore.enabledSkills.count))", bundle: .module))
+                                            .font(.system(size: 11, weight: .medium))
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 9, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(quickSkills) { skill in
+                                    let isPinned = assistant.pinnedSkillIDs.contains(skill.id)
+                                    let catIcon = assistant.skillStore.categoryDescriptor(for: skill.category).systemImage
+                                    AssistantMacQuickSkillChip(
+                                        skill: skill,
+                                        categoryIcon: catIcon,
+                                        isPinned: isPinned
+                                    ) {
+                                        assistant.activeSession.send(skill.effectiveRunPrompt)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .frame(maxWidth: 740)
+                    .assistantRise(6)
+                }
+
+                Spacer(minLength: 16)
             }
-            .padding(24)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
     }
@@ -144,13 +276,117 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
 public extension AssistantMacWelcomeView where SubtitleContent == EmptyView {
     init(
         assistant: AssistantManager,
-        onSelectPrompt: @escaping (AssistantPromptPreset) -> Void
+        onSelectPrompt: @escaping (AssistantPromptPreset) -> Void,
+        onTapModel: (() -> Void)? = nil,
+        onTapSkills: (() -> Void)? = nil
     ) {
         self.init(
             assistant: assistant,
             onSelectPrompt: onSelectPrompt,
+            onTapModel: onTapModel,
+            onTapSkills: onTapSkills,
             subtitleContent: { EmptyView() }
         )
+    }
+}
+
+private struct AssistantMacQuickPromptCard: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let tint: Color
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(tint.opacity(0.22), lineWidth: 0.5)
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .opacity(isHovered ? 1 : 0)
+                    .offset(x: isHovered ? 0 : -4, y: isHovered ? 0 : 4)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(AssistantCardBackground(radius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(isHovered ? tint.opacity(0.42) : Color.clear, lineWidth: 1)
+            )
+            .offset(y: isHovered ? -1.5 : 0)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct AssistantMacQuickSkillChip: View {
+    @Environment(\.assistantTheme) private var theme
+    let skill: AssistantSkill
+    let categoryIcon: String
+    let isPinned: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: isPinned ? "pin.fill" : categoryIcon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isPinned ? .orange : theme.accentColor)
+                Text(skill.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(AssistantCardBackground(radius: 999))
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isHovered ? theme.accentColor.opacity(0.4) : Color.clear,
+                        lineWidth: 0.8
+                    )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(skill.description)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) { isHovered = hovering }
+        }
     }
 }
 
@@ -162,6 +398,9 @@ public struct AssistantMacView<
     ExtraAttachActions: View,
     WelcomeSubtitle: View
 >: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.assistantTheme) private var theme
+
     @Bindable var assistant: AssistantManager
     var codeActions: AssistantMarkdownCodeActions
 
@@ -170,13 +409,17 @@ public struct AssistantMacView<
     let extraAttachActions: () -> ExtraAttachActions
     let welcomeSubtitle: () -> WelcomeSubtitle
 
-    @State private var sidebarWidth: CGFloat = 248
+    @State private var sidebarWidth: CGFloat = 256
     @State private var showSidebar = true
     @State private var attachments: [AssistantAttachment] = []
     @State private var showProvidersSheet = false
     @State private var showSkillsSheet = false
     @State private var showModelPopover = false
     @State private var showContextPopover = false
+    @State private var renamingConversation: AssistantConversation?
+    @State private var renameTitle = ""
+    @State private var renameEmoji = ""
+    @State private var toastMessage: String?
     @FocusState private var composerFocused: Bool
     @Namespace private var zoomNamespace
 
@@ -196,8 +439,17 @@ public struct AssistantMacView<
         self.welcomeSubtitle = welcomeSubtitle
     }
 
-    private var activeSession: AssistantSession {
-        assistant.activeSession
+    private var activeConversation: AssistantConversation { assistant.activeConversation }
+    private var activeSession: AssistantSession { assistant.activeSession }
+
+    private var pinnedSkills: [AssistantSkill] {
+        let ids = assistant.pinnedSkillIDs
+        return assistant.skillStore.enabledSkills.filter { ids.contains($0.id) }
+    }
+
+    private var contextRefreshKey: String {
+        let conv = activeConversation
+        return "\(conv.id.uuidString)|\(activeSession.messages.count)|\(assistant.contextTokenBudget)|\(conv.compactedUpToMessageID?.uuidString ?? "")|\(conv.effectiveToolsEnabled)|\(conv.effectiveMode.rawValue)|\(assistant.enabledToolGroupIDs.count)|\(conv.pinnedSkillIDs.count)|\(assistant.crossSessionMemoryEnabled)"
     }
 
     public var body: some View {
@@ -205,24 +457,58 @@ public struct AssistantMacView<
             if showSidebar {
                 AssistantMacSidebar(
                     assistant: assistant,
-                    onNewChat: {
-                        assistant.createNewConversation()
-                        composerFocused = true
-                    },
+                    showsFooterBar: false,
+                    onNewChat: createNewConversation,
                     onOpenProviders: { showProvidersSheet = true },
                     onOpenSkills: { showSkillsSheet = true }
                 )
-                .frame(width: sidebarWidth)
+                .frame(width: min(340, max(212, sidebarWidth)))
+                .padding(.leading, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .transition(.move(edge: .leading).combined(with: .opacity))
 
-                AssistantSidebarResizeHandle(width: $sidebarWidth)
+                AssistantSidebarResizeHandle(
+                    width: $sidebarWidth,
+                    minWidth: 212,
+                    maxWidth: 340,
+                    defaultWidth: 256
+                )
+                .padding(.vertical, 12)
             }
 
             VStack(spacing: 0) {
                 topBar
-                Divider()
+                AssistantHairline()
                 mainStage
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: showSidebar)
+        .overlay(alignment: .top) {
+            if let toastMessage {
+                Text(toastMessage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(theme.accentSolid, in: Capsule())
+                    .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
+                    .padding(.top, 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .task(id: contextRefreshKey) {
+            assistant.scheduleContextUsageRefresh(for: activeConversation.id)
+        }
+        .onAppear {
+            Task { await assistant.providerStore.refreshAppleIntelligenceAvailability() }
+        }
+        .onDisappear {
+            assistant.flushDraft()
+        }
+        .onChange(of: assistant.activeConversationID) { _, _ in
+            attachments = []
         }
         .sheet(isPresented: $showProvidersSheet) {
             AssistantMacProvidersSheet(assistant: assistant)
@@ -230,79 +516,287 @@ public struct AssistantMacView<
         .sheet(isPresented: $showSkillsSheet) {
             AssistantMacSkillsSheet(assistant: assistant)
         }
-        .onChange(of: showProvidersSheet) { _, isShown in
-            if !isShown { assistant.isComposerActive = true }
+        .sheet(item: $renamingConversation) { conv in
+            VStack(alignment: .leading, spacing: 14) {
+                Text(String(localized: "Rename Conversation", bundle: .module))
+                    .font(.headline)
+                HStack(spacing: 10) {
+                    TextField("💬", text: $renameEmoji)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                    TextField(String(localized: "Conversation Title", bundle: .module), text: $renameTitle)
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Spacer()
+                    Button(String(localized: "Cancel", bundle: .module)) { renamingConversation = nil }
+                    Button(String(localized: "Save", bundle: .module)) {
+                        assistant.renameConversation(conv.id, title: renameTitle, icon: renameEmoji.isEmpty ? nil : renameEmoji)
+                        renamingConversation = nil
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(renameTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(18)
+            .frame(width: 380)
         }
     }
 
+    // MARK: - Top Bar
+
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    showSidebar.toggle()
-                }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.callout)
-            }
-            .buttonStyle(.borderless)
-            .help(String(localized: "Toggle Sidebar", bundle: .module))
-
-            Text(assistant.activeConversation.icon)
-                .font(.callout)
-            Text(assistant.activeConversation.title)
-                .font(.headline)
-                .lineLimit(1)
-
-            Spacer()
-
+        HStack(spacing: 8) {
+            historyToggleButton
+            providerAndModelPill
             scopeToolbarContent()
 
-            Button {
-                showModelPopover.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    AIProviderInlineIcon(
-                        selection: assistant.effectiveSelection(),
-                        providerStore: assistant.providerStore,
-                        size: 13
-                    )
-                    Text(assistant.activeModelLabel())
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showModelPopover, arrowEdge: .bottom) {
-                AssistantMacProviderModelPopover(
-                    assistant: assistant,
-                    conversationID: assistant.activeConversationID,
-                    onOpenProvidersSheet: { showProvidersSheet = true }
-                )
-            }
+            Spacer(minLength: 8)
+
+            contextUsageButton
 
             Button {
-                assistant.createNewConversation()
-                composerFocused = true
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
+                    assistant.inlineActivityStepsEnabled.toggle()
+                }
             } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.callout)
+                Image(systemName: "terminal")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(assistant.inlineActivityStepsEnabled ? theme.accentColor : .secondary)
+                    .frame(width: 26, height: 24)
+                    .background(
+                        assistant.inlineActivityStepsEnabled ? theme.accentFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .help(String(localized: "Show Activity Steps Inline", bundle: .module))
+
+            Button {
+                showSkillsSheet = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: assistant.pinnedSkillIDs.isEmpty ? "wand.and.stars" : "wand.and.stars.inverse")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(assistant.pinnedSkillIDs.isEmpty ? .secondary : theme.accentColor)
+                        .frame(width: 26, height: 24)
+                    if !assistant.pinnedSkillIDs.isEmpty {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                            .offset(x: -1, y: 1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Skills", bundle: .module))
+
+            Button {
+                showProvidersSheet = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "AI Providers & Preferences", bundle: .module))
+
+            Menu {
+                activeConversationMenuItems
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 24)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(String(localized: "Conversation Actions", bundle: .module))
+
+            Button(action: createNewConversation) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 24)
+                    .background(theme.accentSolid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
             .help(String(localized: "New Conversation", bundle: .module))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
+
+    private var historyToggleButton: some View {
+        let backgroundCount = assistant.backgroundActivityCount
+        let hasBackgroundApproval = assistant.pendingApprovalConversationIDs.contains { $0 != assistant.activeConversationID }
+
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+                showSidebar.toggle()
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(showSidebar ? theme.accentColor : .secondary)
+                    .frame(width: 26, height: 24)
+                    .background(
+                        showSidebar ? theme.accentFill : Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+
+                if backgroundCount > 0 {
+                    Circle()
+                        .fill(hasBackgroundApproval ? Color.orange : theme.accentColor)
+                        .frame(width: 7, height: 7)
+                        .offset(x: 2, y: -1.5)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Toggle Sidebar", bundle: .module))
+    }
+
+    private var providerAndModelPill: some View {
+        Button {
+            showModelPopover.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                AIProviderInlineIcon(
+                    selection: assistant.effectiveSelection(),
+                    providerStore: assistant.providerStore,
+                    size: 14
+                )
+
+                Text(assistant.activeProviderLabel)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                let model = assistant.activeModelLabel()
+                if !model.isEmpty {
+                    Text(model)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModelPopover, arrowEdge: .bottom) {
+            AssistantMacProviderModelPopover(
+                assistant: assistant,
+                conversationID: assistant.activeConversationID,
+                onOpenProvidersSheet: { showProvidersSheet = true }
+            )
+        }
+    }
+
+    private var contextUsageButton: some View {
+        let usage = assistant.cachedContextUsage(for: activeConversation.id)
+        let ratio = usage.budget > 0 ? min(1.0, max(0.0, Double(usage.usedTokens) / Double(usage.budget))) : 0
+        let ringColor: Color = ratio >= 0.90
+            ? AssistantTheme.dangerColor
+            : (ratio >= 0.75 ? AssistantTheme.warningColor : theme.accentColor)
+        let textColor: Color = ratio >= 0.90
+            ? AssistantTheme.dangerColor
+            : (ratio >= 0.75 ? AssistantTheme.warningColor : .secondary)
+
+        return Button {
+            showContextPopover.toggle()
+        } label: {
+            HStack(spacing: 5.5) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 1.75)
+                    Circle()
+                        .trim(from: 0, to: max(0.06, ratio))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 12, height: 12)
+
+                Text("\(AssistantMacContextUsagePopover.formatCompactTokens(usage.usedTokens)) / \(AssistantMacContextUsagePopover.formatCompactTokens(usage.budget))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(textColor)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                ratio >= 0.75 ? ringColor.opacity(0.14) : Color.primary.opacity(0.05),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Context Budget", bundle: .module))
+        .popover(isPresented: $showContextPopover, arrowEdge: .bottom) {
+            AssistantMacContextUsagePopover(
+                assistant: assistant,
+                conversationID: assistant.activeConversationID
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var activeConversationMenuItems: some View {
+        let conv = activeConversation
+        Button {
+            renameTitle = conv.title
+            renameEmoji = conv.icon
+            renamingConversation = conv
+        } label: {
+            Label(String(localized: "Rename…", bundle: .module), systemImage: "pencil")
+        }
+
+        Button {
+            assistant.togglePin(conv.id)
+        } label: {
+            Label(
+                conv.isPinned ? String(localized: "Unpin", bundle: .module) : String(localized: "Pin", bundle: .module),
+                systemImage: conv.isPinned ? "pin.slash" : "pin"
+            )
+        }
+
+        Button {
+            _ = assistant.duplicateConversation(conv.id)
+        } label: {
+            Label(String(localized: "Duplicate", bundle: .module), systemImage: "plus.square.on.square")
+        }
+
+        Button {
+            assistant.compressConversation(conv.id)
+        } label: {
+            Label(String(localized: "Compress into New Chat", bundle: .module), systemImage: "arrow.down.right.and.arrow.up.left")
+        }
+
+        Button {
+            exportConversationMarkdown(conv)
+        } label: {
+            Label(String(localized: "Export Markdown…", bundle: .module), systemImage: "square.and.arrow.up")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            assistant.deleteConversation(conv.id)
+        } label: {
+            Label(String(localized: "Delete", bundle: .module), systemImage: "trash")
+        }
+    }
+
+    // MARK: - Main Stage & Composer Dock
 
     @ViewBuilder
     private var mainStage: some View {
@@ -311,26 +805,68 @@ public struct AssistantMacView<
                 AssistantMacSetupView(assistant: assistant) {
                     showProvidersSheet = true
                 }
-            } else if activeSession.hasVisibleMessages {
-                AssistantTranscriptView(
+                .transition(.opacity)
+            } else {
+                AssistantMacCanvasBody(
                     assistant: assistant,
                     session: activeSession,
                     codeActions: codeActions,
                     zoomNamespace: zoomNamespace,
+                    welcomeSubtitle: welcomeSubtitle,
+                    onSelectPrompt: { preset in
+                        activeSession.send(preset.prompt)
+                    },
+                    onTapModel: { showModelPopover = true },
+                    onTapSkills: { showSkillsSheet = true },
                     onEditToComposer: { text, restored in
                         assistant.draftText = text
                         attachments = restored
                         composerFocused = true
                     }
                 )
-            } else {
-                AssistantMacWelcomeView(
-                    assistant: assistant,
-                    onSelectPrompt: { preset in
-                        activeSession.send(preset.prompt)
-                    },
-                    subtitleContent: welcomeSubtitle
-                )
+
+                composerDock
+            }
+        }
+    }
+
+    private var composerDock: some View {
+        VStack(spacing: 7) {
+            if !assistant.inlineActivityStepsEnabled {
+                AssistantMacLiveOperationStrip(session: activeSession)
+            }
+
+            if !pinnedSkills.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(pinnedSkills) { skill in
+                            HStack(spacing: 4.5) {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.orange)
+                                Text(skill.name)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Button {
+                                    withAnimation(.snappy(duration: 0.18)) {
+                                        assistant.togglePinnedSkill(skill.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(String(localized: "Unpin from Chat", bundle: .module))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.13), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             UnifiedComposerView(
@@ -344,19 +880,51 @@ public struct AssistantMacView<
                 focusBinding: $composerFocused,
                 zoomNamespace: zoomNamespace,
                 onOpenSkills: { showSkillsSheet = true },
-                onTapContext: { showContextPopover = true },
+                onTapContext: nil,
+                onSend: { text, attached in
+                    assistant.draftText = ""
+                    assistant.flushDraft()
+                    activeSession.send(text, attachments: attached)
+                },
                 leadingSettings: leadingComposerSettings,
                 extraAttachActions: extraAttachActions
             )
-            .frame(maxWidth: 820)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
-            .popover(isPresented: $showContextPopover, arrowEdge: .top) {
-                AssistantMacContextUsagePopover(
-                    assistant: assistant,
-                    conversationID: assistant.activeConversationID
-                )
+        }
+        .frame(maxWidth: 820)
+        .padding(.horizontal, 22)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+    }
+
+    // MARK: - Actions
+
+    private func createNewConversation() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+            _ = assistant.createNewConversation()
+        }
+        composerFocused = true
+    }
+
+    private func exportConversationMarkdown(_ conv: AssistantConversation) {
+        let md = assistant.exportMarkdown(for: conv.id)
+        let panel = NSSavePanel()
+        let safeTitle = conv.title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task.detached(priority: .utility) {
+                try? md.write(to: url, atomically: true, encoding: .utf8)
             }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
         }
     }
 }
@@ -379,6 +947,134 @@ where ScopeToolbarContent == EmptyView,
             extraAttachActions: { EmptyView() },
             welcomeSubtitle: { EmptyView() }
         )
+    }
+}
+
+// MARK: - Isolated Canvas Body
+
+private struct AssistantMacCanvasBody<WelcomeSubtitle: View>: View {
+    let assistant: AssistantManager
+    let session: AssistantSession
+    let codeActions: AssistantMarkdownCodeActions
+    let zoomNamespace: Namespace.ID
+    let welcomeSubtitle: () -> WelcomeSubtitle
+    let onSelectPrompt: (AssistantPromptPreset) -> Void
+    let onTapModel: () -> Void
+    let onTapSkills: () -> Void
+    let onEditToComposer: (String, [AssistantAttachment]) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hasContent: Bool {
+        session.hasVisibleMessages
+            || session.approvalGate.hasPendingRequest
+            || session.isStreaming
+            || session.isLoadingMessages
+    }
+
+    var body: some View {
+        Group {
+            if session.isLoadingMessages {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !hasContent {
+                AssistantMacWelcomeView(
+                    assistant: assistant,
+                    onSelectPrompt: onSelectPrompt,
+                    onTapModel: onTapModel,
+                    onTapSkills: onTapSkills,
+                    subtitleContent: welcomeSubtitle
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.99)))
+            } else {
+                AssistantTranscriptView(
+                    assistant: assistant,
+                    session: session,
+                    codeActions: codeActions,
+                    zoomNamespace: zoomNamespace,
+                    maxReadingWidth: 820,
+                    horizontalPadding: 24,
+                    bottomInset: 20,
+                    compact: false,
+                    defaultExpandOperations: assistant.inlineActivityStepsEnabled,
+                    onEditToComposer: onEditToComposer
+                )
+                .id(session.conversationID)
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hasContent)
+    }
+}
+
+// MARK: - Isolated Live Operation Strip
+
+private struct AssistantMacLiveOperationStrip: View {
+    let session: AssistantSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.assistantTheme) private var theme
+    @State private var pulse = false
+
+    var body: some View {
+        let activeOp = session.activeOperation
+        Group {
+            if let op = activeOp {
+                HStack(spacing: 9) {
+                    ZStack {
+                        if !reduceMotion && scenePhase == .active {
+                            Circle()
+                                .fill(theme.accentColor.opacity(0.28))
+                                .frame(width: 14, height: 14)
+                                .scaleEffect(pulse ? 1.35 : 0.85)
+                                .opacity(pulse ? 0.15 : 0.85)
+                                .onAppear {
+                                    withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                                        pulse = true
+                                    }
+                                }
+                                .onDisappear { pulse = false }
+                        }
+                        Circle()
+                            .fill(theme.accentColor)
+                            .frame(width: 7, height: 7)
+                    }
+                    .frame(width: 14, height: 14)
+
+                    Text(op.title)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.accentColor)
+
+                    if let target = op.targets.first {
+                        Text(op.targets.count > 1 ? "\(target) +\(op.targets.count - 1)" : target)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
+
+                    if let cmd = op.command, !cmd.isEmpty {
+                        Text("$ \(cmd)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(AssistantCardBackground(radius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.accentColor.opacity(0.28), lineWidth: 0.75)
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: activeOp?.id)
     }
 }
 #endif

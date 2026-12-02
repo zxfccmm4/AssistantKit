@@ -80,9 +80,9 @@ Read https://github.com/zxfccmm4/AssistantKit and integrate it into this project
 - **`SKILL.md` Runbooks**: `SkillMDParser` and `AssistantSkillStore` parse YAML frontmatter (`name`, `description`, `version`, `category`), import from raw Markdown, local files, or GitHub URLs (auto-resolving `github.com/blob` or `tree` links to `raw.githubusercontent.com`), support pinning skills per conversation, and enable progressive disclosure via `LoadSkillTool`.
 
 ### Drop-In Cross-Platform `AssistantUI`
-- **Turnkey macOS Workspace**: `AssistantMacView` includes a resizable collapsible sidebar (`AssistantMacSidebar`), top bar model switcher (`AssistantMacProviderModelPopover`), context usage meter (`AssistantMacContextUsagePopover`), onboarding/welcome cards, provider manager (`AssistantMacProvidersSheet`), and skills manager (`AssistantMacSkillsSheet`).
-- **Turnkey iOS & iPadOS Views**: `AssistantIOSView`, grouped conversation history (`AssistantIOSHistoryView`), provider list & editor (`AssistantIOSProvidersView`, `AssistantIOSProviderEditorView`), model picker (`AssistantIOSModelPickerSheet`), skills view (`AssistantIOSSkillsView`), and the iOS 26.1+ floating tab bar accessory `.assistantBottomAccessory(...)`.
-- **Composable Building Blocks**: `AssistantTranscriptView` (isolates settled history rows from the live streaming tail), `ActivitySummaryRow`, `AssistantOperationCardView`, `AssistantTraceSheetView`, `UnifiedComposerView`, `ToolApprovalCardView`, `AssistantMarkdownView` (throttled streaming Markdown + extensible code-block actions), `AIProviderBadgeView`, `AIProviderIconPickerSheet` (9 bundled SVG brand logos + 12 SF Symbols + 10 tints), and a Metal GPU particle-dust disintegration effect (`AssistantDisintegrationController`) on message/conversation deletion.
+- **Turnkey macOS Workspace**: `AssistantMacView` includes a frosted-glass resizable collapsible sidebar (`AssistantMacSidebar` + `AssistantSidebarResizeHandle`), top bar brand-rich provider/model switcher (`AssistantMacProviderModelPopover`), circular context usage meter (`AssistantMacContextUsagePopover`), onboarding hero & 2×2 hover-lift welcome cards (`AssistantMacSetupView`, `AssistantMacWelcomeView`), two-column master-detail provider manager (`AssistantMacProvidersSheet` + `AssistantMacModelPresetsPopover`), and card-based skills manager (`AssistantMacSkillsSheet`).
+- **Turnkey iOS & iPadOS Views**: `AssistantIOSView`, half-sheet copilot (`AssistantIOSCopilotSheet`), grouped conversation history (`AssistantIOSHistoryView`), provider list with 2-column Quick Add gallery & editor (`AssistantIOSProvidersView`, `AssistantIOSProviderEditorView`), vendor-grouped searchable model pickers (`AssistantIOSModelPickerSheet`, `AssistantIOSVendorModelPickerSheet`), skills browser & runbook inspector (`AssistantIOSSkillsView`), and the iOS 26.1+ Liquid Glass floating tab bar accessory `.assistantBottomAccessory(...)`.
+- **Composable Building Blocks**: `AssistantTranscriptView` (isolates settled history rows from the live streaming tail), `ActivitySummaryRow`, `AssistantOperationCardView`, live-updating `AssistantTraceSheetView`, `AssistantRawMessageSheetView`, `AssistantErrorRowView`, `ShimmerThinkingText`, FlowDown `UnifiedComposerView` with `QuickSettingBarView` & `AssistantSendStopButton`, in-place spring-morphed `ToolApprovalCardView`, `AssistantMarkdownView` (LRU-cached streaming Markdown + extensible code-block actions), `AIProviderBadgeView` & `AIProviderIconPickerSheet` (9 bundled SVG brand logos + 12 SF Symbols + 10 tints), and a Metal GPU particle-dust disintegration effect (`AssistantDisintegrationController`) on message/conversation deletion.
 
 ---
 
@@ -383,7 +383,7 @@ category: general
 
 ## Localization
 
-Both `AssistantKit` (129 keys) and `AssistantUI` (186 keys) ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
+Both `AssistantKit` (129 keys) and `AssistantUI` (322 keys) ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
 
 - English (`en`)
 - Simplified Chinese (`zh-Hans`)

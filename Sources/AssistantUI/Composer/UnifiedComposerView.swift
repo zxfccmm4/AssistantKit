@@ -2,9 +2,14 @@
 //  UnifiedComposerView.swift
 //  AssistantUI
 //
-//  Unified FlowDown-style composer across macOS & iOS: quick settings strip,
-//  attachment chips, inline tool approval card replacement, Agent-mode upgrade
-//  banner, file/image import, drag-and-drop, and multiline send/stop input.
+//  Unified FlowDown-style composer across macOS & iOS:
+//  - Single continuous card container (iOS 26+ Liquid Glass interactive card,
+//    macOS frosted/solid card with animated accent focus halo and drop overlay).
+//  - Multiline editor on top, `QuickSettingBarView` + pulsing
+//    `AssistantSendStopButton` below.
+//  - Floats `toolsChangeHintText` 30pt above the card with zero layout shift.
+//  - Morphs smoothly in place into `ToolApprovalCardView` when awaiting approval.
+//  - Supports file/image import and macOS drag-and-drop.
 //
 
 import AssistantKit
@@ -18,16 +23,21 @@ import UIKit
 #endif
 
 public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.assistantTheme) private var theme
+
     @Bindable var assistant: AssistantManager
     let session: AssistantSession
     let placeholder: String
     @Binding var text: String
     @Binding var attachments: [AssistantAttachment]
+    var compact: Bool
     var focusBinding: FocusState<Bool>.Binding?
     var zoomNamespace: Namespace.ID?
     let onOpenSkills: (() -> Void)?
     let onTapContext: (() -> Void)?
     let onCustomAttach: (() -> Void)?
+    let onDismissKeyboard: (() -> Void)?
     let onSend: ((String, [AssistantAttachment]) -> Void)?
     let leadingSettings: () -> LeadingSettings
     let extraAttachActions: () -> ExtraAttachActions
@@ -42,11 +52,13 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         placeholder: String? = nil,
         text: Binding<String>,
         attachments: Binding<[AssistantAttachment]>,
+        compact: Bool = false,
         focusBinding: FocusState<Bool>.Binding? = nil,
         zoomNamespace: Namespace.ID? = nil,
         onOpenSkills: (() -> Void)? = nil,
         onTapContext: (() -> Void)? = nil,
         onCustomAttach: (() -> Void)? = nil,
+        onDismissKeyboard: (() -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil,
         @ViewBuilder leadingSettings: @escaping () -> LeadingSettings,
         @ViewBuilder extraAttachActions: @escaping () -> ExtraAttachActions
@@ -56,49 +68,82 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         self.placeholder = placeholder ?? String(localized: "Ask anything…", bundle: .module)
         self._text = text
         self._attachments = attachments
+        self.compact = compact
         self.focusBinding = focusBinding
         self.zoomNamespace = zoomNamespace
         self.onOpenSkills = onOpenSkills
         self.onTapContext = onTapContext
         self.onCustomAttach = onCustomAttach
+        self.onDismissKeyboard = onDismissKeyboard
         self.onSend = onSend
         self.leadingSettings = leadingSettings
         self.extraAttachActions = extraAttachActions
     }
 
+    private var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var canSend: Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return assistant.isReadyToChat && (!trimmed.isEmpty || !attachments.isEmpty)
+        assistant.isReadyToChat && !session.isStreaming && (!trimmedText.isEmpty || !attachments.isEmpty)
     }
 
     private var effectiveFocus: FocusState<Bool>.Binding {
         focusBinding ?? $internalFocused
     }
 
+    private var isFocused: Bool {
+        effectiveFocus.wrappedValue
+    }
+
+    private var showKeyboardDismissButton: Bool {
+        #if os(iOS)
+        return isFocused
+        #else
+        return false
+        #endif
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let hint = assistant.toolsChangeHintText, !hint.isEmpty {
-                floatingBanner(
-                    icon: "wrench.and.screwdriver",
-                    tint: .accentColor,
-                    text: hint
-                )
-            }
+        let pendingApproval = session.approvalGate.pendingRequest
 
-            if let reason = session.pendingAgentModeReason {
-                agentModeUpgradeBanner(reason: reason)
-            }
-
-            if let pending = session.approvalGate.pendingRequest {
-                ToolApprovalCardView(request: pending) { decision in
-                    session.approvalGate.resolve(pending.id, with: decision)
+        ZStack(alignment: .top) {
+            cardContainer {
+                if let approval = pendingApproval {
+                    ToolApprovalCardView(
+                        request: approval,
+                        compact: compact
+                    ) { decision in
+                        session.approvalGate.resolve(approval.id, with: decision)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else {
+                    editorContent
+                        .transition(.opacity)
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                composerCard
+            }
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: pendingApproval?.id)
+        }
+        .overlay(alignment: .top) {
+            if let hint = assistant.toolsChangeHintText, !hint.isEmpty, pendingApproval == nil {
+                Text(hint)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+                    .offset(y: -30)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .animation(.spring(duration: 0.24), value: session.approvalGate.pendingRequest?.id)
+        .animation(.easeInOut(duration: 0.2), value: assistant.toolsChangeHintText)
+        .onDrop(of: [.fileURL, .plainText, .image], isTargeted: $isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.text, .sourceCode, .json, .yaml, .xml, .image, .log, .plainText, .data],
@@ -110,24 +155,8 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         }
     }
 
-    private var composerCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            QuickSettingBarView(
-                assistant: assistant,
-                conversationID: session.conversationID,
-                onAttachFiles: {
-                    if let onCustomAttach {
-                        onCustomAttach()
-                    } else {
-                        showFileImporter = true
-                    }
-                },
-                onOpenSkills: onOpenSkills,
-                onTapContext: onTapContext,
-                leadingContent: leadingSettings,
-                extraAttachContent: extraAttachActions
-            )
-
+    private var editorContent: some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !attachments.isEmpty {
                 AttachmentsBarView(
                     attachments: attachments,
@@ -137,64 +166,145 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.body)
-                    .lineLimit(1 ... 7)
-                    .focused(effectiveFocus)
-                    #if os(macOS)
-                    .onKeyPress(.return, phases: .down) { keyPress in
-                        if keyPress.modifiers.contains(.shift) {
-                            return .ignored
-                        }
-                        if canSend, !session.isStreaming {
-                            submit()
-                            return .handled
-                        }
+            TextField(placeholder, text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(compact ? .subheadline : .body)
+                .lineLimit(1 ... (compact ? 5 : 7))
+                .focused(effectiveFocus)
+                #if os(macOS)
+                .onKeyPress(.return, phases: .down) { keyPress in
+                    if keyPress.modifiers.contains(.shift) {
                         return .ignored
                     }
-                    #endif
-                    .padding(.vertical, 6)
-
-                if session.isStreaming {
-                    Button {
-                        session.stopGenerating()
-                    } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(.red)
+                    if canSend {
+                        submit()
+                        return .handled
                     }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "Stop Generating", bundle: .module))
-                } else {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.45))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend)
-                    .help(String(localized: "Send", bundle: .module))
+                    return .ignored
                 }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-            .padding(.top, attachments.isEmpty ? 2 : 6)
-        }
-        .assistantComposerCard()
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 2)
-        )
-        .onDrop(of: [.fileURL, .image, .plainText], isTargeted: $isDropTargeted) { providers in
-            handleDrop(providers: providers)
+                #else
+                .onSubmit {
+                    submit()
+                }
+                #endif
+                .padding(.horizontal, compact ? 11 : 14)
+                .padding(.top, attachments.isEmpty ? (compact ? 10 : 12) : 4)
+
+            QuickSettingBarView(
+                assistant: assistant,
+                conversationID: session.conversationID,
+                isStreaming: session.isStreaming,
+                canSend: canSend,
+                compact: compact,
+                onAttachFiles: {
+                    if let onCustomAttach {
+                        onCustomAttach()
+                    } else {
+                        showFileImporter = true
+                    }
+                },
+                onOpenSkills: onOpenSkills,
+                onTapContext: onTapContext,
+                showDismissKeyboard: showKeyboardDismissButton,
+                onDismissKeyboard: {
+                    effectiveFocus.wrappedValue = false
+                    onDismissKeyboard?()
+                },
+                onSend: submit,
+                onStop: { session.stopGenerating() },
+                leadingContent: leadingSettings,
+                extraAttachContent: extraAttachActions
+            )
         }
     }
 
+    @ViewBuilder
+    private func cardContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let radius: CGFloat = compact ? 14 : max(18, theme.composerCornerRadius)
+        let hasApproval = session.approvalGate.pendingRequest != nil
+        let approvalBorderColor: Color = {
+            guard let req = session.approvalGate.pendingRequest else {
+                return isDropTargeted ? theme.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+            }
+            switch req.risk.level {
+            case .readOnly: return Color.green.opacity(0.45)
+            case .modify: return Color.orange.opacity(0.55)
+            case .destructive: return Color.red.opacity(0.65)
+            }
+        }()
+
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            content()
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: radius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(approvalBorderColor, lineWidth: hasApproval ? 1.0 : 0.5)
+                )
+        } else {
+            content()
+                .background(
+                    theme.surfaceColor,
+                    in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(approvalBorderColor, lineWidth: hasApproval ? 1.0 : 0.5)
+                )
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.05), radius: 10, y: 3)
+        }
+        #else
+        content()
+            .background {
+                if hasApproval {
+                    AssistantCardBackground(radius: radius, forceSolid: true)
+                } else {
+                    AssistantCardBackground(radius: radius)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        hasApproval
+                            ? approvalBorderColor
+                            : (isDropTargeted
+                                ? theme.accentColor
+                                : (isFocused ? theme.accentColor.opacity(0.45) : Color.clear)),
+                        lineWidth: (hasApproval || isDropTargeted) ? 1.4 : (isFocused ? 1.0 : 0)
+                    )
+            )
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(theme.accentColor.opacity(0.08))
+                        .overlay {
+                            Label(String(localized: "Drop files or images to attach", bundle: .module), systemImage: "paperclip.badge.ellipsis")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.accentColor)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .shadow(
+                color: isFocused
+                    ? theme.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                    : Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                radius: isFocused ? 14 : 8,
+                y: 2
+            )
+            .scaleEffect(isDropTargeted ? 1.01 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+            .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isDropTargeted)
+        #endif
+    }
+
     private func submit() {
-        guard canSend, !session.isStreaming else { return }
-        let messageText = text
+        guard canSend else { return }
+        let messageText = trimmedText
         let attached = attachments
         text = ""
         attachments = []
@@ -203,62 +313,6 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         } else {
             session.send(messageText, attachments: attached)
         }
-    }
-
-    private func floatingBanner(icon: String, tint: Color, text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-            Capsule(style: .continuous)
-                .fill(tint.opacity(0.1))
-        )
-    }
-
-    private func agentModeUpgradeBanner(reason: String) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "bolt.shield.fill")
-                .font(.callout)
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "Agent Mode Requested", bundle: .module))
-                    .font(.caption.weight(.semibold))
-                Text(reason)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button(String(localized: "Dismiss", bundle: .module)) {
-                session.dismissAgentModePrompt()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-
-            Button(String(localized: "Switch & Retry", bundle: .module)) {
-                session.switchToAgentModeAndRetry()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.orange.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.25), lineWidth: 1)
-                )
-        )
     }
 
     private func loadAttachments(from urls: [URL]) {
@@ -376,11 +430,13 @@ public extension UnifiedComposerView where LeadingSettings == EmptyView, ExtraAt
         placeholder: String? = nil,
         text: Binding<String>,
         attachments: Binding<[AssistantAttachment]>,
+        compact: Bool = false,
         focusBinding: FocusState<Bool>.Binding? = nil,
         zoomNamespace: Namespace.ID? = nil,
         onOpenSkills: (() -> Void)? = nil,
         onTapContext: (() -> Void)? = nil,
         onCustomAttach: (() -> Void)? = nil,
+        onDismissKeyboard: (() -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil
     ) {
         self.init(
@@ -389,11 +445,13 @@ public extension UnifiedComposerView where LeadingSettings == EmptyView, ExtraAt
             placeholder: placeholder,
             text: text,
             attachments: attachments,
+            compact: compact,
             focusBinding: focusBinding,
             zoomNamespace: zoomNamespace,
             onOpenSkills: onOpenSkills,
             onTapContext: onTapContext,
             onCustomAttach: onCustomAttach,
+            onDismissKeyboard: onDismissKeyboard,
             onSend: onSend,
             leadingSettings: { EmptyView() },
             extraAttachActions: { EmptyView() }
@@ -408,11 +466,13 @@ public extension UnifiedComposerView where ExtraAttachActions == EmptyView {
         placeholder: String? = nil,
         text: Binding<String>,
         attachments: Binding<[AssistantAttachment]>,
+        compact: Bool = false,
         focusBinding: FocusState<Bool>.Binding? = nil,
         zoomNamespace: Namespace.ID? = nil,
         onOpenSkills: (() -> Void)? = nil,
         onTapContext: (() -> Void)? = nil,
         onCustomAttach: (() -> Void)? = nil,
+        onDismissKeyboard: (() -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil,
         @ViewBuilder leadingSettings: @escaping () -> LeadingSettings
     ) {
@@ -422,11 +482,13 @@ public extension UnifiedComposerView where ExtraAttachActions == EmptyView {
             placeholder: placeholder,
             text: text,
             attachments: attachments,
+            compact: compact,
             focusBinding: focusBinding,
             zoomNamespace: zoomNamespace,
             onOpenSkills: onOpenSkills,
             onTapContext: onTapContext,
             onCustomAttach: onCustomAttach,
+            onDismissKeyboard: onDismissKeyboard,
             onSend: onSend,
             leadingSettings: leadingSettings,
             extraAttachActions: { EmptyView() }

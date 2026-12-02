@@ -2,9 +2,11 @@
 //  AssistantMacProvidersSheet.swift
 //  AssistantUI
 //
-//  Cross-featured macOS sheet for configuring Apple Intelligence, Private Cloud
-//  Compute, remote API providers (OpenAI / Anthropic / Gemini / DeepSeek /
-//  OpenRouter / Magpie / xAI / Ollama / Compatible), models, and agent memory.
+//  Two-column Master-Detail macOS sheet for configuring Apple Intelligence
+//  (On-Device & PCC), remote AI providers (2-column brand preset gallery,
+//  customizable brand/symbol icon picker, model presets popover, Fetch Models,
+//  optional API key support with show/hide toggle, live connection testing with
+//  latency), and Assistant memory/context preferences.
 //
 
 import AssistantKit
@@ -14,98 +16,286 @@ import SwiftUI
 
 public struct AssistantMacProvidersSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.assistantTheme) private var theme
     @Bindable var assistant: AssistantManager
 
     private enum Selection: Hashable {
         case appleIntelligence
         case provider(String)
+        case addNew
         case preferences
     }
 
     @State private var selection: Selection = .appleIntelligence
-    @State private var showAddProvider = false
+    @State private var kind: AIProviderKind = .anthropic
+    @State private var name = ""
+    @State private var baseURL = ""
+    @State private var appendV1Suffix = true
+    @State private var model = ""
+    @State private var apiKey = ""
+    @State private var showAPIKey = false
+    @State private var customUserAgent = ""
+    @State private var customIcon: AIProviderCustomIcon?
+    @State private var isEnabled = true
+    @State private var discoveredModels: [String] = []
+    @State private var sortedModelChoices: [String] = []
+    @State private var showModelPresetsPopover = false
+    @State private var showIconPicker = false
+    @State private var isTesting = false
+    @State private var isFetchingModels = false
+    @State private var testResult: AIProviderTestResult?
+    @State private var fetchError: String?
 
     public init(assistant: AssistantManager) {
         self.assistant = assistant
     }
 
-    private var store: AIProviderStore {
-        assistant.providerStore
+    private var store: AIProviderStore { assistant.providerStore }
+    private var appleStatus: AppleIntelligenceStatus { store.appleIntelligenceStatus }
+    private var pccStatus: ApplePrivateCloudComputeStatus { store.privateCloudComputeStatus }
+
+    private var editingProviderID: String? {
+        if case let .provider(id) = selection { return id }
+        return nil
+    }
+
+    private var draftConfig: AIProviderConfig {
+        let trimmedUA = customUserAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AIProviderConfig(
+            id: editingProviderID ?? UUID().uuidString,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? kind.displayName : name,
+            kind: kind,
+            baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? kind.defaultBaseURL : baseURL,
+            appendV1Suffix: appendV1Suffix,
+            model: model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? kind.defaultModel : model,
+            availableModels: discoveredModels.isEmpty ? kind.recommendedModels : discoveredModels,
+            customUserAgent: trimmedUA.isEmpty ? nil : trimmedUA,
+            customIcon: customIcon,
+            isEnabled: isEnabled
+        )
     }
 
     public var body: some View {
         VStack(spacing: 0) {
+            // Sheet title bar
+            HStack {
+                Text(String(localized: "AI Providers & Preferences", bundle: .module))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+
+            AssistantHairline()
+
             HStack(spacing: 0) {
-                masterSidebar
-                    .frame(width: 220)
-                Divider()
+                leftRail
+                    .frame(width: 244)
+
+                AssistantHairline(vertical: true)
+
                 detailPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
-            bottomBar
+
+            AssistantHairline()
+
+            HStack {
+                if !assistant.configuration.privacyFootnote.isEmpty {
+                    Text(assistant.configuration.privacyFootnote)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button(String(localized: "Done", bundle: .module)) {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .frame(minWidth: 720, idealWidth: 780, minHeight: 500, idealHeight: 560)
+        .frame(width: 780, height: 590)
         .onAppear {
-            if case let .custom(id) = store.activeSelection {
-                selection = .provider(id)
-            }
+            selectInitialItem()
         }
-        .sheet(isPresented: $showAddProvider) {
-            AssistantMacAddProviderSheet(store: store) { createdID in
-                selection = .provider(createdID)
-            }
+        .task {
+            await store.refreshAppleIntelligenceAvailability()
+        }
+        .onChange(of: discoveredModels) { _, _ in
+            rebuildModelChoices()
+        }
+        .onChange(of: kind) { _, _ in
+            rebuildModelChoices()
+        }
+        .sheet(isPresented: $showIconPicker) {
+            AIProviderIconPickerSheet(kind: kind, customIcon: $customIcon)
         }
     }
 
-    private var masterSidebar: some View {
-        List(selection: $selection) {
-            Section(String(localized: "Built-in", bundle: .module)) {
-                HStack(spacing: 8) {
-                    AIProviderInlineIcon(selection: .appleIntelligence, providerStore: store, size: 15)
-                    Text(String(localized: "Apple Intelligence", bundle: .module))
-                    Spacer()
-                    if store.activeSelection == .appleIntelligence || store.activeSelection == .applePrivateCloudCompute {
-                        activeBadge
+    // MARK: - Left Master Rail
+
+    private var leftRail: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        AssistantCapsLabel(String(localized: "On-Device", bundle: .module))
+                            .padding(.horizontal, 10)
+
+                        railRow(
+                            title: String(localized: "Apple Intelligence", bundle: .module),
+                            subtitle: appleStatus == .available
+                                ? String(localized: "Ready", bundle: .module)
+                                : String(localized: "Unavailable", bundle: .module),
+                            source: .appleIntelligence,
+                            isSelected: selection == .appleIntelligence,
+                            isActive: store.activeSelection == .appleIntelligence
+                                || store.activeSelection == .applePrivateCloudCompute
+                        ) {
+                            selection = .appleIntelligence
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            AssistantCapsLabel(String(localized: "Remote Providers", bundle: .module))
+                            Spacer()
+                            Text("\(store.providers.count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 10)
+
+                        if store.providers.isEmpty {
+                            Text(String(localized: "No remote providers configured yet.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(store.providers) { provider in
+                                let isActive = store.activeSelection == .custom(providerId: provider.id)
+                                railRow(
+                                    title: provider.name,
+                                    subtitle: provider.model,
+                                    source: .from(provider: provider),
+                                    isSelected: selection == .provider(provider.id),
+                                    isActive: isActive
+                                ) {
+                                    selection = .provider(provider.id)
+                                    loadForEditing(provider)
+                                }
+                            }
+                        }
                     }
                 }
-                .tag(Selection.appleIntelligence)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 12)
             }
 
-            Section(String(localized: "Remote Providers", bundle: .module)) {
-                ForEach(store.providers) { provider in
+            AssistantHairline()
+
+            VStack(spacing: 4) {
+                Button {
+                    selection = .addNew
+                    resetForm(for: .anthropic)
+                } label: {
                     HStack(spacing: 8) {
-                        AIProviderInlineIcon(config: provider, size: 15)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(provider.name)
-                                .lineLimit(1)
-                            Text(provider.model)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.accentColor)
+                        Text(String(localized: "Add Provider", bundle: .module))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
                         Spacer()
-                        if store.activeSelection == .custom(providerId: provider.id) {
-                            activeBadge
-                        }
                     }
-                    .tag(Selection.provider(provider.id))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        selection == .addNew ? theme.accentFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    selection = .preferences
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(selection == .preferences ? theme.accentColor : .secondary)
+                        Text(String(localized: "Assistant Preferences", bundle: .module))
+                            .font(.system(size: 13))
+                            .foregroundStyle(selection == .preferences ? theme.accentColor : .primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        selection == .preferences ? theme.accentFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(8)
+        }
+        .background(theme.secondarySurfaceColor.opacity(0.45))
+    }
+
+    private func railRow(
+        title: String,
+        subtitle: String,
+        source: AIProviderIconSource,
+        isSelected: Bool,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                AIProviderBadgeView(source: source, badgeSize: .compact)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.88))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if isActive {
+                    Circle()
+                        .fill(AssistantTheme.successColor)
+                        .frame(width: 7, height: 7)
+                        .help(String(localized: "Active", bundle: .module))
                 }
             }
-
-            Section(String(localized: "Assistant", bundle: .module)) {
-                Label(String(localized: "Memory & Context", bundle: .module), systemImage: "brain.head.profile")
-                    .tag(Selection.preferences)
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                isSelected ? theme.accentFill : Color.clear,
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(isSelected ? theme.accentColor.opacity(0.24) : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
         }
-        .listStyle(.sidebar)
+        .buttonStyle(.plain)
     }
 
-    private var activeBadge: some View {
-        Circle()
-            .fill(Color.green)
-            .frame(width: 7, height: 7)
-    }
+    // MARK: - Right Detail Pane
 
     @ViewBuilder
     private var detailPane: some View {
@@ -113,14 +303,13 @@ public struct AssistantMacProvidersSheet: View {
         case .appleIntelligence:
             appleIntelligenceDetail
         case let .provider(id):
-            if let cfg = store.provider(id: id) {
-                AssistantMacProviderEditor(store: store, config: cfg) {
-                    selection = store.providers.first.map { .provider($0.id) } ?? .appleIntelligence
-                }
+            if let provider = store.provider(id: id) {
+                remoteProviderEditor(existing: provider)
             } else {
-                Text(String(localized: "Select a provider", bundle: .module))
-                    .foregroundStyle(.secondary)
+                addNewProviderDetail
             }
+        case .addNew:
+            addNewProviderDetail
         case .preferences:
             preferencesDetail
         }
@@ -128,370 +317,586 @@ public struct AssistantMacProvidersSheet: View {
 
     private var appleIntelligenceDetail: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    AIProviderBadgeView(selection: .appleIntelligence, providerStore: store, size: 44)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 14) {
+                    AIProviderBadgeView(source: .appleIntelligence, badgeSize: .large)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(String(localized: "Apple Intelligence", bundle: .module))
-                            .font(.title3.weight(.semibold))
-                        Text(store.appleIntelligenceStatus.localizedDescription)
-                            .font(.callout)
+                            .font(.system(size: 18, weight: .bold))
+                        Text(String(localized: "Private, zero-configuration local inference powered by Apple Foundation Models.", bundle: .module))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if store.activeSelection == .appleIntelligence {
-                        Label(String(localized: "Active", bundle: .module), systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
-                    } else if store.isAppleIntelligenceReady {
-                        Button(String(localized: "Use On-Device", bundle: .module)) {
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(String(localized: "Apple Intelligence (On-Device)", bundle: .module))
+                                    .font(.system(size: 13, weight: .semibold))
+                                if store.activeSelection == .appleIntelligence {
+                                    activeBadge
+                                }
+                            }
+                            Text(appleStatus.localizedDescription)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button(store.activeSelection == .appleIntelligence
+                            ? String(localized: "Active", bundle: .module)
+                            : String(localized: "Use On-Device", bundle: .module))
+                        {
                             store.selectActive(.appleIntelligence)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(appleStatus != .available || store.activeSelection == .appleIntelligence)
                     }
-                }
 
-                Divider()
+                    Divider()
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle(
-                        String(localized: "Enable Private Cloud Compute", bundle: .module),
-                        isOn: Binding(
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(String(localized: "Apple Intelligence (PCC)", bundle: .module))
+                                    .font(.system(size: 13, weight: .semibold))
+                                if store.activeSelection == .applePrivateCloudCompute {
+                                    activeBadge
+                                }
+                            }
+                            Text(pccStatus.localizedDescription)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
                             get: { store.privateCloudComputeEnabled },
                             set: { store.privateCloudComputeEnabled = $0 }
-                        )
-                    )
-                    Text(store.privateCloudComputeStatus.localizedDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
 
-                    if store.isPrivateCloudComputeReady && store.activeSelection != .applePrivateCloudCompute {
-                        Button(String(localized: "Use Private Cloud Compute", bundle: .module)) {
+                        Button(store.activeSelection == .applePrivateCloudCompute
+                            ? String(localized: "Active", bundle: .module)
+                            : String(localized: "Use Private Cloud Compute", bundle: .module))
+                        {
                             store.selectActive(.applePrivateCloudCompute)
                         }
                         .buttonStyle(.bordered)
+                        .disabled(pccStatus != .available || !store.privateCloudComputeEnabled || store.activeSelection == .applePrivateCloudCompute)
                     }
                 }
-
-                Text(assistant.configuration.privacyFootnote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .assistantCard(padding: 16, radius: 14)
             }
-            .padding(22)
+            .padding(20)
         }
     }
 
-    private var preferencesDetail: some View {
-        Form {
-            Section(String(localized: "Memory & Context", bundle: .module)) {
-                Toggle(
-                    String(localized: "Cross-Session Memory", bundle: .module),
-                    isOn: $assistant.crossSessionMemoryEnabled
-                )
-                Toggle(
-                    String(localized: "Auto-Compact Long Chats", bundle: .module),
-                    isOn: $assistant.autoCompactContextEnabled
-                )
-                Toggle(
-                    String(localized: "Show Steps Inline by Default", bundle: .module),
-                    isOn: $assistant.inlineActivityStepsEnabled
-                )
+    private var addNewProviderDetail: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "Add Remote Provider", bundle: .module))
+                        .font(.system(size: 18, weight: .bold))
+                    Text(String(localized: "Choose a provider preset or configure any OpenAI-compatible or Anthropic Messages endpoint.", bundle: .module))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
 
-                Picker(
-                    String(localized: "Context Token Budget", bundle: .module),
-                    selection: $assistant.contextTokenBudget
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8),
+                    ],
+                    spacing: 8
                 ) {
-                    ForEach(assistant.configuration.contextTokenBudgetPresets, id: \.self) { budget in
-                        Text("\(budget / 1000)K tokens").tag(budget)
+                    ForEach(AIProviderKind.allCases) { item in
+                        let selected = kind == item
+                        Button {
+                            selectNewKind(item)
+                        } label: {
+                            HStack(spacing: 9) {
+                                AIProviderBadgeView(kind: item, badgeSize: .compact)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.displayName)
+                                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? theme.accentColor : .primary)
+                                    Text(item.shortDescription)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 2)
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(theme.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                selected ? theme.accentFill : theme.secondarySurfaceColor.opacity(0.65),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(selected ? theme.accentColor.opacity(0.38) : theme.borderColor, lineWidth: selected ? 1 : 0.5)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+
+                providerFormCard(existing: nil)
             }
+            .padding(20)
         }
-        .formStyle(.grouped)
-        .padding(8)
     }
 
-    private var bottomBar: some View {
-        HStack {
-            Button {
-                showAddProvider = true
-            } label: {
-                Label(String(localized: "Add Provider…", bundle: .module), systemImage: "plus")
-            }
-            .buttonStyle(.bordered)
-
-            Spacer()
-
-            Button(String(localized: "Done", bundle: .module)) {
-                dismiss()
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-}
-
-// MARK: - Provider Editor
-
-private struct AssistantMacProviderEditor: View {
-    let store: AIProviderStore
-    let config: AIProviderConfig
-    let onDeleted: () -> Void
-
-    @State private var name: String = ""
-    @State private var baseURL: String = ""
-    @State private var appendV1: Bool = true
-    @State private var model: String = ""
-    @State private var apiKey: String = ""
-    @State private var isEnabled: Bool = true
-    @State private var customUserAgent: String = ""
-    @State private var customIcon: AIProviderCustomIcon?
-
-    @State private var testResult: AIProviderTestResult?
-    @State private var isTesting = false
-    @State private var showIconPicker = false
-
-    var body: some View {
-        Form {
-            Section {
+    private func remoteProviderEditor(existing: AIProviderConfig) -> some View {
+        let isActive = store.activeSelection == .custom(providerId: existing.id)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
                     Button {
                         showIconPicker = true
                     } label: {
-                        AIProviderBadgeView(
-                            config: previewConfig,
-                            size: 42
-                        )
+                        ZStack(alignment: .bottomTrailing) {
+                            AIProviderBadgeView(
+                                source: AIProviderIconSource.from(kind: kind, customIcon: customIcon),
+                                badgeSize: .large
+                            )
+                            Image(systemName: "pencil.circle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white, theme.accentColor)
+                                .offset(x: 3, y: 3)
+                        }
                     }
                     .buttonStyle(.plain)
+                    .help(String(localized: "Customize Icon", bundle: .module))
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(config.kind.displayName)
-                            .font(.headline)
-                        Text(config.kind.protocolBadgeText)
-                            .font(.caption)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7) {
+                            Text(existing.name)
+                                .font(.system(size: 18, weight: .bold))
+                            if isActive {
+                                activeBadge
+                            }
+                            Text(existing.kind.protocolBadgeText)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        Text(draftConfig.resolvedBaseURL)
+                            .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer()
 
-                    if store.activeSelection == .custom(providerId: config.id) {
-                        Label(String(localized: "Active", bundle: .module), systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
-                    } else {
+                    if !isActive {
                         Button(String(localized: "Set Active", bundle: .module)) {
-                            saveChanges()
-                            store.selectActive(.custom(providerId: config.id))
+                            saveProvider(existing: existing)
+                            store.selectActive(.custom(providerId: existing.id))
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .disabled(!isEnabled)
                     }
+
+                    Button(role: .destructive) {
+                        store.deleteProvider(id: existing.id)
+                        selectInitialItem()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .help(String(localized: "Delete Provider", bundle: .module))
+                }
+
+                providerFormCard(existing: existing)
+            }
+            .padding(20)
+        }
+    }
+
+    private func providerFormCard(existing: AIProviderConfig?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                AssistantCapsLabel(String(localized: "Display Name", bundle: .module))
+                TextField(String(localized: "Name", bundle: .module), text: $name)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                AssistantCapsLabel(String(localized: "Endpoint", bundle: .module))
+                TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1Suffix)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                AssistantCapsLabel(String(localized: "Model", bundle: .module))
+                HStack(spacing: 8) {
+                    TextField(String(localized: "Model ID", bundle: .module), text: $model)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    if !sortedModelChoices.isEmpty {
+                        Button {
+                            showModelPresetsPopover.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(String(localized: "Presets", bundle: .module))
+                                Text("(\(sortedModelChoices.count))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .fixedSize()
+                        .popover(isPresented: $showModelPresetsPopover, arrowEdge: .bottom) {
+                            AssistantMacModelPresetsPopover(
+                                models: sortedModelChoices,
+                                recommended: Set(kind.recommendedModels),
+                                selectedModel: $model
+                            ) {
+                                showModelPresetsPopover = false
+                            }
+                        }
+                    }
+
+                    Button {
+                        fetchModels()
+                    } label: {
+                        if isFetchingModels {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text(String(localized: "Fetch Models", bundle: .module))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isFetchingModels)
                 }
             }
 
-            Section(String(localized: "Connection", bundle: .module)) {
-                TextField(String(localized: "Name", bundle: .module), text: $name)
-                TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
-                Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1)
-                SecureField(
-                    config.kind.requiresAPIKey
+            VStack(alignment: .leading, spacing: 5) {
+                AssistantCapsLabel(
+                    kind.requiresAPIKey
                         ? String(localized: "API Key", bundle: .module)
-                        : String(localized: "API Key (optional)", bundle: .module),
-                    text: $apiKey
+                        : String(localized: "API Key (optional)", bundle: .module)
                 )
-                TextField(String(localized: "Custom User-Agent (optional)", bundle: .module), text: $customUserAgent)
-                Toggle(String(localized: "Enabled", bundle: .module), isOn: $isEnabled)
+                HStack(spacing: 6) {
+                    if showAPIKey {
+                        TextField(
+                            kind.requiresAPIKey
+                                ? String(localized: "API Key", bundle: .module)
+                                : String(localized: "API Key (optional)", bundle: .module),
+                            text: $apiKey
+                        )
+                        .textFieldStyle(.roundedBorder)
+                    } else {
+                        SecureField(
+                            kind.requiresAPIKey
+                                ? String(localized: "API Key", bundle: .module)
+                                : String(localized: "API Key (optional)", bundle: .module),
+                            text: $apiKey
+                        )
+                        .textFieldStyle(.roundedBorder)
+                    }
+
+                    Button {
+                        showAPIKey.toggle()
+                    } label: {
+                        Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
 
-            Section(String(localized: "Model", bundle: .module)) {
-                TextField(String(localized: "Model ID", bundle: .module), text: $model)
-                if !config.mergedModels.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 5) {
+                AssistantCapsLabel(String(localized: "Advanced", bundle: .module))
+                TextField(String(localized: "Custom User-Agent (optional)", bundle: .module), text: $customUserAgent)
+                    .textFieldStyle(.roundedBorder)
+                if existing != nil {
+                    Toggle(String(localized: "Enabled", bundle: .module), isOn: $isEnabled)
+                        .font(.system(size: 12))
+                }
+            }
+
+            if let result = testResult {
+                HStack(spacing: 7) {
+                    Image(systemName: result.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(result.succeeded ? AssistantTheme.successColor : AssistantTheme.dangerColor)
+                    Text(result.succeeded ? "\(result.message) (\(result.latencyMs) ms)" : result.message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(result.succeeded ? AssistantTheme.successColor : AssistantTheme.dangerColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    (result.succeeded ? AssistantTheme.successColor : AssistantTheme.dangerColor).opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+            }
+
+            if let fetchError {
+                Text(fetchError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AssistantTheme.dangerColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    runConnectionTest()
+                } label: {
+                    if isTesting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Label(String(localized: "Test Connection", bundle: .module), systemImage: "bolt.horizontal")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isTesting)
+
+                Spacer()
+
+                Button(existing == nil
+                    ? String(localized: "Add Provider", bundle: .module)
+                    : String(localized: "Save", bundle: .module))
+                {
+                    saveProvider(existing: existing)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .assistantCard(padding: 16, radius: 14)
+    }
+
+    private var preferencesDetail: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "Assistant Preferences", bundle: .module))
+                        .font(.system(size: 18, weight: .bold))
+                    Text(String(localized: "Control how the assistant displays reasoning steps, compacts long conversations, and shares memory across sessions.", bundle: .module))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Toggle(isOn: $assistant.inlineActivityStepsEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Show Activity Steps Inline", bundle: .module))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "List reasoning steps and tool calls directly inside each reply instead of folding them.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $assistant.autoCompactContextEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Auto-Compact Long Context", bundle: .module))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "Summarize older turns in place automatically as a conversation approaches the token budget.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $assistant.crossSessionMemoryEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Cross-Session Memory", bundle: .module))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "Include concise summaries from recent conversations as background context.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(localized: "Context Token Budget", bundle: .module))
+                            .font(.system(size: 13, weight: .semibold))
                         HStack(spacing: 6) {
-                            ForEach(config.mergedModels.prefix(12), id: \.self) { candidate in
-                                Button(candidate) {
-                                    model = candidate
-                                    saveChanges()
+                            ForEach(assistant.configuration.contextTokenBudgetPresets, id: \.self) { preset in
+                                let selected = assistant.contextTokenBudget == preset
+                                Button {
+                                    assistant.contextTokenBudget = preset
+                                } label: {
+                                    Text(AssistantMacContextUsagePopover.formatCompactTokens(preset))
+                                        .font(.system(size: 12, weight: selected ? .semibold : .medium).monospacedDigit())
+                                        .foregroundStyle(selected ? .white : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? theme.accentSolid : theme.secondarySurfaceColor,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(model == candidate ? .accentColor : .secondary)
+                                .buttonStyle(.plain)
                             }
                         }
                     }
                 }
+                .assistantCard(padding: 16, radius: 14)
             }
-
-            Section {
-                HStack(spacing: 10) {
-                    Button {
-                        runConnectionTest()
-                    } label: {
-                        if isTesting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(String(localized: "Test Connection", bundle: .module), systemImage: "antenna.radiowaves.left.and.right")
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isTesting)
-
-                    Button(String(localized: "Save", bundle: .module)) {
-                        saveChanges()
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Spacer()
-
-                    Button(String(localized: "Delete Provider", bundle: .module), role: .destructive) {
-                        store.deleteProvider(id: config.id)
-                        onDeleted()
-                    }
-                    .buttonStyle(.borderless)
-                }
-
-                if let testResult {
-                    Label(
-                        testResult.message,
-                        systemImage: testResult.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(testResult.succeeded ? .green : .red)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { loadFromConfig() }
-        .onChange(of: config.id) { _, _ in loadFromConfig() }
-        .sheet(isPresented: $showIconPicker) {
-            AIProviderIconPickerSheet(kind: config.kind, customIcon: $customIcon)
+            .padding(20)
         }
     }
 
-    private var previewConfig: AIProviderConfig {
-        var copy = config
-        copy.customIcon = customIcon
-        return copy
+    private var activeBadge: some View {
+        Text(String(localized: "Active", bundle: .module))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(theme.accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(theme.accentFill, in: Capsule())
     }
 
-    private func loadFromConfig() {
-        name = config.name
-        baseURL = config.baseURL
-        appendV1 = config.appendV1Suffix
-        model = config.model
-        isEnabled = config.isEnabled
-        customUserAgent = config.customUserAgent ?? ""
-        customIcon = config.customIcon
-        apiKey = store.apiKey(for: config.id) ?? ""
+    // MARK: - Form Actions
+
+    private func selectInitialItem() {
+        switch store.activeSelection {
+        case let .custom(id):
+            if let provider = store.provider(id: id) {
+                selection = .provider(provider.id)
+                loadForEditing(provider)
+                return
+            }
+        case .appleIntelligence, .applePrivateCloudCompute:
+            if store.isAppleIntelligenceReady || store.isPrivateCloudComputeReady {
+                selection = .appleIntelligence
+                return
+            }
+        }
+        if let first = store.providers.first {
+            selection = .provider(first.id)
+            loadForEditing(first)
+        } else {
+            selection = .addNew
+            resetForm(for: .anthropic)
+        }
+    }
+
+    private func selectNewKind(_ next: AIProviderKind) {
+        kind = next
+        name = next.displayName
+        baseURL = next.defaultBaseURL
+        appendV1Suffix = next.defaultAppendV1Suffix
+        model = next.defaultModel
+        apiKey = ""
+        customUserAgent = ""
+        customIcon = nil
+        isEnabled = true
+        discoveredModels = next.recommendedModels
         testResult = nil
+        fetchError = nil
+        rebuildModelChoices()
     }
 
-    private func draftConfig() -> AIProviderConfig {
-        var updated = config
-        updated.name = name
-        updated.baseURL = baseURL
-        updated.appendV1Suffix = appendV1
-        updated.model = model
-        updated.isEnabled = isEnabled
-        let trimmedUA = customUserAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.customUserAgent = trimmedUA.isEmpty ? nil : trimmedUA
-        updated.customIcon = customIcon
-        return updated
+    private func resetForm(for defaultKind: AIProviderKind = .anthropic) {
+        apiKey = ""
+        showAPIKey = false
+        selectNewKind(defaultKind)
     }
 
-    private func saveChanges() {
-        try? store.updateProvider(draftConfig(), apiKey: apiKey)
+    private func rebuildModelChoices() {
+        sortedModelChoices = Array(Set(discoveredModels + kind.recommendedModels)).sorted()
+    }
+
+    private func loadForEditing(_ provider: AIProviderConfig) {
+        kind = provider.kind
+        name = provider.name
+        baseURL = provider.baseURL
+        appendV1Suffix = provider.appendV1Suffix
+        model = provider.model
+        customUserAgent = provider.customUserAgent ?? ""
+        customIcon = provider.customIcon
+        isEnabled = provider.isEnabled
+        discoveredModels = provider.availableModels
+        rebuildModelChoices()
+        apiKey = ""
+        showAPIKey = false
+        testResult = nil
+        fetchError = nil
+        let targetID = provider.id
+        Task { @MainActor in
+            let fetched = await store.apiKeyAsync(for: targetID)
+            guard editingProviderID == targetID, apiKey.isEmpty else { return }
+            apiKey = fetched ?? ""
+        }
+    }
+
+    private func saveProvider(existing: AIProviderConfig?) {
+        let cfg = draftConfig
+        if existing != nil {
+            try? store.updateProvider(cfg, apiKey: apiKey)
+            selection = .provider(cfg.id)
+        } else {
+            try? store.addProvider(cfg, apiKey: apiKey, makeActive: true)
+            selection = .provider(cfg.id)
+            if let created = store.provider(id: cfg.id) {
+                loadForEditing(created)
+            }
+        }
     }
 
     private func runConnectionTest() {
-        let target = draftConfig()
-        try? store.updateProvider(target, apiKey: apiKey)
         isTesting = true
         testResult = nil
+        fetchError = nil
+        let cfg = draftConfig
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let result = await store.testConnection(
-                for: target,
-                apiKeyOverride: keyOverride
-            )
+            let result = await store.testConnection(for: cfg, apiKeyOverride: keyOverride)
             testResult = result
+            if !result.discoveredModels.isEmpty {
+                discoveredModels = result.discoveredModels
+            }
             isTesting = false
         }
     }
-}
 
-// MARK: - Add Provider Sheet
-
-private struct AssistantMacAddProviderSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let store: AIProviderStore
-    let onCreated: (String) -> Void
-
-    @State private var selectedKind: AIProviderKind = .openAI
-    @State private var name = AIProviderKind.openAI.displayName
-    @State private var baseURL = AIProviderKind.openAI.defaultBaseURL
-    @State private var appendV1 = AIProviderKind.openAI.defaultAppendV1Suffix
-    @State private var model = AIProviderKind.openAI.defaultModel
-    @State private var apiKey = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Add AI Provider", bundle: .module))
-                .font(.headline)
-
-            Form {
-                Picker(String(localized: "Provider", bundle: .module), selection: $selectedKind) {
-                    ForEach(AIProviderKind.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
-                    }
+    private func fetchModels() {
+        isFetchingModels = true
+        fetchError = nil
+        let cfg = draftConfig
+        let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let models = try await store.fetchModels(for: cfg, apiKeyOverride: keyOverride)
+                if !models.isEmpty {
+                    discoveredModels = models
+                    if model.isEmpty { model = models[0] }
                 }
-                .onChange(of: selectedKind) { _, next in
-                    name = next.displayName
-                    baseURL = next.defaultBaseURL
-                    appendV1 = next.defaultAppendV1Suffix
-                    model = next.defaultModel
-                    apiKey = ""
-                }
-
-                TextField(String(localized: "Name", bundle: .module), text: $name)
-                TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
-                Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1)
-                TextField(String(localized: "Model ID", bundle: .module), text: $model)
-                SecureField(
-                    selectedKind.requiresAPIKey
-                        ? String(localized: "API Key", bundle: .module)
-                        : String(localized: "API Key (optional)", bundle: .module),
-                    text: $apiKey
-                )
+            } catch {
+                fetchError = error.localizedDescription
             }
-            .formStyle(.grouped)
-
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module)) {
-                    dismiss()
-                }
-                Button(String(localized: "Add", bundle: .module)) {
-                    let config = AIProviderConfig(
-                        name: name,
-                        kind: selectedKind,
-                        baseURL: baseURL,
-                        appendV1Suffix: appendV1,
-                        model: model
-                    )
-                    try? store.addProvider(config, apiKey: apiKey, makeActive: true)
-                    onCreated(config.id)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            isFetchingModels = false
         }
-        .padding(18)
-        .frame(width: 460, height: 390)
     }
 }
 #endif

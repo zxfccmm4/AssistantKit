@@ -2,8 +2,11 @@
 //  TraceSheetView.swift
 //  AssistantUI
 //
-//  Drill-down sheet showing ordered reasoning blocks, structured tool
-//  arguments, and full tool results for an `AssistantActivitySummary`.
+//  FlowDown-style live-updating Activity Trace sheet and step drill-down view:
+//  - Live-updates from `AssistantSession` as reasoning & tool calls arrive or
+//    finish while the sheet remains open (and also supports static snapshots).
+//  - Drills down into any Thought or Tool Call step to inspect target chips,
+//    formatted `ToolArgumentLabel` sections, and selectable results with copy.
 //
 
 import AssistantKit
@@ -12,37 +15,92 @@ import SwiftUI
 public struct AssistantTraceSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
-    let summary: AssistantActivitySummary
-    let subtitle: String?
+    private let session: AssistantSession?
+    private let summaryID: String?
+    private let showsInlineSteps: Bool
+    private let staticSummary: AssistantActivitySummary?
+    private let subtitle: String?
 
-    @State private var copiedStepID: String?
-
-    public init(summary: AssistantActivitySummary, subtitle: String? = nil) {
-        self.summary = summary
+    public init(
+        session: AssistantSession,
+        summaryID: String,
+        showsInlineSteps: Bool = false,
+        subtitle: String? = nil
+    ) {
+        self.session = session
+        self.summaryID = summaryID
+        self.showsInlineSteps = showsInlineSteps
+        self.staticSummary = nil
         self.subtitle = subtitle
     }
 
+    public init(summary: AssistantActivitySummary, subtitle: String? = nil) {
+        self.session = nil
+        self.summaryID = nil
+        self.showsInlineSteps = summary.showsSteps
+        self.staticSummary = summary
+        self.subtitle = subtitle
+    }
+
+    private var summary: AssistantActivitySummary? {
+        if let session, let summaryID {
+            for entry in session.transcriptEntries(showsInlineSteps: showsInlineSteps) {
+                if case let .activity(candidate) = entry, candidate.id == summaryID {
+                    return candidate
+                }
+            }
+        }
+        return staticSummary
+    }
+
     private var traceSteps: [AssistantTraceStep] {
-        summary.steps.map(AssistantTraceStep.init)
+        (summary?.steps ?? []).map(AssistantTraceStep.init)
     }
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            Group {
+                if traceSteps.isEmpty {
+                    ContentUnavailableView {
+                        Label(String(localized: "No Activity Yet", bundle: .module), systemImage: "sparkles")
+                    } description: {
+                        Text(String(localized: "Reasoning and tool execution steps will appear here as they run.", bundle: .module))
                     }
-
-                    ForEach(traceSteps) { step in
-                        traceCard(for: step)
+                } else {
+                    List {
+                        Section {
+                            ForEach(traceSteps) { step in
+                                if step.hasDetail {
+                                    NavigationLink(value: step) {
+                                        AssistantTraceStepRow(step: step)
+                                    }
+                                } else {
+                                    AssistantTraceStepRow(step: step)
+                                }
+                            }
+                        } header: {
+                            if let summary {
+                                HStack(spacing: 6) {
+                                    if summary.isRunning {
+                                        ProgressView().controlSize(.mini)
+                                    }
+                                    Text(summary.title)
+                                }
+                            }
+                        } footer: {
+                            if let subtitle, !subtitle.isEmpty {
+                                Text(subtitle)
+                            }
+                        }
                     }
+                    #if os(macOS)
+                    .listStyle(.inset)
+                    #else
+                    .listStyle(.insetGrouped)
+                    #endif
                 }
-                .padding(16)
             }
-            .navigationTitle(summary.title)
+            .navigationTitle(String(localized: "Activity", bundle: .module))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -53,154 +111,232 @@ public struct AssistantTraceSheetView: View {
                     }
                 }
             }
+            .navigationDestination(for: AssistantTraceStep.self) { step in
+                AssistantTraceStepDetailView(step: step)
+            }
         }
         #if os(macOS)
-        .frame(minWidth: 540, idealWidth: 640, minHeight: 440, idealHeight: 580)
+        .frame(minWidth: 520, idealWidth: 580, minHeight: 420, idealHeight: 520)
         #endif
     }
+}
 
-    private func traceCard(for step: AssistantTraceStep) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                stepIcon(for: step)
-                VStack(alignment: .leading, spacing: 2) {
+private struct AssistantTraceStepRow: View {
+    let step: AssistantTraceStep
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            stepIcon
+                .frame(width: 22, height: 22)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(step.title)
-                        .font(.callout.weight(.semibold))
-                    if !step.subtitle.isEmpty {
-                        Text(step.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 4)
+
+                    if case let .tool(exec, _) = step.kind {
+                        statusBadge(exec)
                     }
                 }
-                Spacer(minLength: 8)
-                copyButton(for: step)
-            }
 
-            switch step.kind {
-            case let .thought(text):
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(text)
+                if !step.subtitle.isEmpty {
+                    Text(step.subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if case let .tool(exec, _) = step.kind, !exec.targets.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(exec.targets.prefix(5), id: \.self) { target in
+                            Text(target)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        if exec.targets.count > 5 {
+                            Text("+\(exec.targets.count - 5)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    @ViewBuilder
+    private var stepIcon: some View {
+        switch step.kind {
+        case .thought:
+            Image(systemName: "brain.head.profile")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+        case let .tool(exec, _):
+            switch exec.status {
+            case .running:
+                ProgressView().controlSize(.small)
+            case .succeeded:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.green)
+            case .failed:
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.red)
+            case .denied:
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+            case .cancelled:
+                Image(systemName: "stop.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ exec: AssistantToolExecution) -> some View {
+        HStack(spacing: 4) {
+            if exec.durationMs > 0 {
+                Text(exec.durationMs >= 1000 ? String(format: "%.1fs", Double(exec.durationMs) / 1000.0) : "\(exec.durationMs)ms")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            if exec.status != .succeeded {
+                Text(statusLabel(exec.status))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(statusColor(exec.status))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(statusColor(exec.status).opacity(0.14), in: Capsule())
+            }
+        }
+    }
+
+    private func statusLabel(_ status: AssistantToolExecutionStatus) -> String {
+        switch status {
+        case .running: String(localized: "Running", bundle: .module)
+        case .succeeded: String(localized: "OK", bundle: .module)
+        case .failed: String(localized: "Failed", bundle: .module)
+        case .denied: String(localized: "Denied", bundle: .module)
+        case .cancelled: String(localized: "Cancelled", bundle: .module)
+        }
+    }
+
+    private func statusColor(_ status: AssistantToolExecutionStatus) -> Color {
+        switch status {
+        case .running: .accentColor
+        case .succeeded: .green
+        case .failed: .red
+        case .denied: .orange
+        case .cancelled: .secondary
+        }
+    }
+}
+
+public struct AssistantTraceStepDetailView: View {
+    public let step: AssistantTraceStep
+    @State private var copied = false
+
+    public init(step: AssistantTraceStep) {
+        self.step = step
+    }
+
+    private var copyableText: String {
+        switch step.kind {
+        case let .thought(prose): prose
+        case let .tool(_, detail): detail.plainText
+        }
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                switch step.kind {
+                case let .thought(prose):
+                    Text(prose)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.primary.opacity(0.04))
-                        )
-                }
 
-            case let .tool(execution, detail):
-                HStack(spacing: 8) {
-                    Text(execution.toolName)
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
-
-                    if execution.durationMs > 0 {
-                        Text("\(execution.durationMs) ms")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    ForEach(execution.targets, id: \.self) { target in
-                        Text(target)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    }
-                }
-
-                if !detail.sections.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(detail.sections) { section in
-                            VStack(alignment: .leading, spacing: 3) {
-                                if let name = section.name, !name.isEmpty {
-                                    Text(name)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
+                case let .tool(exec, detail):
+                    if !exec.targets.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(String(localized: "Targets", bundle: .module))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach(exec.targets, id: \.self) { target in
+                                    HStack(spacing: 4) {
+                                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                                        Text(target)
+                                            .font(.caption.monospaced())
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
                                 }
-                                Text(section.value)
-                                    .font(section.isMonospaced ? .system(.caption2, design: .monospaced) : .caption)
-                                    .foregroundStyle(.primary)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
+
+                    ForEach(detail.sections) { section in
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let name = section.name {
+                                Text(ToolArgumentLabel.text(for: name))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(section.value)
+                                .font(section.isMonospaced ? .system(.caption, design: .monospaced) : .callout)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    Color.primary.opacity(0.045),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .navigationTitle(step.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    AssistantPasteboard.copy(copyableText)
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    Label(
+                        copied ? String(localized: "Copied", bundle: .module) : String(localized: "Copy", bundle: .module),
+                        systemImage: copied ? "checkmark" : "doc.on.doc"
                     )
                 }
             }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                )
-        )
-    }
-
-    @ViewBuilder
-    private func stepIcon(for step: AssistantTraceStep) -> some View {
-        switch step.kind {
-        case .thought:
-            Image(systemName: "brain")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.purple)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.purple.opacity(0.12)))
-        case let .tool(execution, _):
-            let color: Color = switch execution.status {
-            case .running: .accentColor
-            case .succeeded: .green
-            case .failed, .denied: .red
-            case .cancelled: .secondary
-            }
-            let icon = switch execution.status {
-            case .running: "gearshape.2"
-            case .succeeded: "checkmark"
-            case .failed: "xmark"
-            case .denied: "hand.raised"
-            case .cancelled: "stop"
-            }
-            Image(systemName: icon)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(color)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(color.opacity(0.14)))
-        }
-    }
-
-    private func copyButton(for step: AssistantTraceStep) -> some View {
-        let payload: String = switch step.kind {
-        case let .thought(text): text
-        case let .tool(_, detail): detail.plainText
-        }
-        return Button {
-            AssistantPasteboard.copy(payload)
-            copiedStepID = step.id
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.5))
-                if copiedStepID == step.id { copiedStepID = nil }
-            }
-        } label: {
-            Image(systemName: copiedStepID == step.id ? "checkmark" : "doc.on.doc")
-                .font(.caption)
-                .foregroundStyle(copiedStepID == step.id ? .green : .secondary)
-        }
-        .buttonStyle(.plain)
-        .help(String(localized: "Copy", bundle: .module))
     }
 }
