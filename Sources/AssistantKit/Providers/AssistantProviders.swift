@@ -12,6 +12,9 @@ import Foundation
 import FoundationModels
 #endif
 import Observation
+#if os(macOS)
+import Security
+#endif
 import SwiftUI
 
 private final class AvailabilityObserverToken: @unchecked Sendable {
@@ -198,18 +201,60 @@ public nonisolated enum AppleIntelligenceStatus: Equatable, Sendable {
 
 // MARK: - Apple Intelligence Private Cloud Compute Availability
 
-private enum PrivateCloudComputeEntitlement {
+nonisolated enum PrivateCloudComputeEntitlement {
     static let key = "com.apple.developer.private-cloud-compute"
 
     static let isGranted: Bool = {
-        #if os(macOS)
-        let ext = "provisionprofile"
+        #if targetEnvironment(simulator)
+        return false
+        #elseif os(macOS)
+        // FoundationModels checks the running process's code-signature entitlement
+        // and traps with fatalError when absent. On macOS, inspect SecTask first so
+        // signed apps succeed regardless of whether `embedded.provisionprofile` sits
+        // in `Contents/` rather than `Contents/Resources/`.
+        if let task = SecTaskCreateFromSelf(nil) {
+            var error: Unmanaged<CFError>?
+            let value = SecTaskCopyValueForEntitlement(task, key as CFString, &error)
+            if let boolValue = value as? Bool {
+                return boolValue
+            }
+            if let cfError = error?.takeRetainedValue() {
+                _ = cfError
+            } else {
+                return false
+            }
+        }
+        return profileGrantsEntitlement(in: .main)
         #else
-        let ext = "mobileprovision"
+        return profileGrantsEntitlement(in: .main)
         #endif
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: ext),
-              let raw = try? Data(contentsOf: url),
-              let text = String(data: raw, encoding: .isoLatin1),
+    }()
+
+    static func embeddedProfileURL(in bundle: Bundle) -> URL? {
+        #if os(macOS)
+        let contentsProfile = bundle.bundleURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("embedded.provisionprofile")
+        if FileManager.default.fileExists(atPath: contentsProfile.path) {
+            return contentsProfile
+        }
+        return bundle.url(forResource: "embedded", withExtension: "provisionprofile")
+        #else
+        return bundle.url(forResource: "embedded", withExtension: "mobileprovision")
+        #endif
+    }
+
+    static func profileGrantsEntitlement(in bundle: Bundle) -> Bool {
+        guard let url = embeddedProfileURL(in: bundle),
+              let raw = try? Data(contentsOf: url)
+        else {
+            return false
+        }
+        return profileDataGrantsEntitlement(raw)
+    }
+
+    static func profileDataGrantsEntitlement(_ raw: Data) -> Bool {
+        guard let text = String(data: raw, encoding: .isoLatin1),
               let start = text.range(of: "<?xml"),
               let end = text.range(of: "</plist>")
         else {
@@ -223,7 +268,7 @@ private enum PrivateCloudComputeEntitlement {
             return false
         }
         return (entitlements[key] as? Bool) == true
-    }()
+    }
 }
 
 public nonisolated enum ApplePrivateCloudComputeStatus: Equatable, Sendable {

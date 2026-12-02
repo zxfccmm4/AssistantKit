@@ -1,4 +1,4 @@
-import AssistantKit
+@testable import AssistantKit
 @testable import AssistantUI
 import Foundation
 import XCTest
@@ -320,5 +320,46 @@ final class AssistantKitTests: XCTestCase {
     func testDustMetalPipelinesCompileCleanly() {
         // Verifies runtime compilation of all fluid + particle Metal compute and render shaders.
         XCTAssertNotNil(AssistantDustMetalPipelines.shared)
+    }
+
+    func testPrivateCloudComputeEntitlementParsingAndMacProfilePath() throws {
+        let grantedProfile = Data("""
+        CMS-PREFIX<?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>Entitlements</key><dict>
+        <key>com.apple.developer.private-cloud-compute</key><true/>
+        </dict></dict></plist>CMS-SUFFIX
+        """.utf8)
+        let deniedProfile = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict>
+        <key>com.apple.developer.private-cloud-compute</key><false/>
+        </dict></dict></plist>
+        """.utf8)
+        let missingProfile = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict/></dict></plist>
+        """.utf8)
+
+        XCTAssertTrue(PrivateCloudComputeEntitlement.profileDataGrantsEntitlement(grantedProfile))
+        XCTAssertFalse(PrivateCloudComputeEntitlement.profileDataGrantsEntitlement(deniedProfile))
+        XCTAssertFalse(PrivateCloudComputeEntitlement.profileDataGrantsEntitlement(missingProfile))
+
+        #if os(macOS)
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let appURL = tempDir.appendingPathComponent("Mock.app", isDirectory: true)
+        let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contentsURL, withIntermediateDirectories: true)
+        let infoPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.mock</string></dict></plist>
+        """
+        try infoPlist.write(to: contentsURL.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+        try grantedProfile.write(to: contentsURL.appendingPathComponent("embedded.provisionprofile"))
+
+        let mockBundle = try XCTUnwrap(Bundle(url: appURL))
+        XCTAssertTrue(PrivateCloudComputeEntitlement.profileGrantsEntitlement(in: mockBundle))
+        #endif
     }
 }
