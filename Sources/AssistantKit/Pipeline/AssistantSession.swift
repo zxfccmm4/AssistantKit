@@ -241,10 +241,24 @@ public final class AssistantSession {
     // MARK: - Message Mutations
 
     public func send(_ rawText: String, attachments: [AssistantAttachment] = []) {
-        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!text.isEmpty || !attachments.isEmpty), !isStreaming else { return }
+        if text.isEmpty, !attachments.isEmpty {
+            text = String(localized: "Attached \(attachments.count) Documents", bundle: .module)
+        }
         pendingAgentModeReason = nil
         appendMessage(AssistantChatMessage(role: .user, text: text, attachments: attachments))
+        if let manager, manager.hasUnsupportedVisualAttachments(attachments, for: conversationID) {
+            appendMessage(
+                AssistantChatMessage(
+                    role: .notice,
+                    text: String(
+                        localized: "The selected model does not support image inputs. Switch to a vision-capable model to analyze attached images.",
+                        bundle: .module
+                    )
+                )
+            )
+        }
         applyImmediateFallbackTitleIfNeeded(from: text.isEmpty ? (attachments.first?.name ?? "") : text)
         startInference()
     }
@@ -623,11 +637,21 @@ public final class AssistantSession {
                 didPruneContext = prepared.didPrune
                 lastEstimatedTokens = prepared.estimatedTokens
 
+                let supportsVisual = manager.activeModelCapabilities(for: conversationID).contains(.visual)
+                let wireTurns: [LLMConversationTurn] = supportsVisual
+                    ? prepared.turns
+                    : prepared.turns.map { turn in
+                        if case let .user(text, _) = turn {
+                            return .user(text: text, images: [])
+                        }
+                        return turn
+                    }
+
                 let turn = try await streamCompletionWithRetry(
                     config: config,
                     apiKey: apiKey,
                     systemPrompt: prepared.systemPrompt,
-                    messages: prepared.turns,
+                    messages: wireTurns,
                     tools: toolSet.schemas
                 )
 

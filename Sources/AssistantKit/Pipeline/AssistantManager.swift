@@ -30,6 +30,8 @@ public final class AssistantManager {
     public let configuration: AssistantConfiguration
     public let providerStore: AIProviderStore
     public let skillStore: AssistantSkillStore
+    public let templateStore: AssistantChatTemplateStore
+    public let mcpService: AssistantMCPService
 
     public private(set) var conversations: [AssistantConversation] = []
     public private(set) var activeConversationID: UUID
@@ -54,6 +56,31 @@ public final class AssistantManager {
     /// Lists every thought and tool call line directly under the ActivitySummary header.
     public var inlineActivityStepsEnabled: Bool {
         didSet { defaults.set(inlineActivityStepsEnabled, forKey: inlineActivityStepsKey) }
+    }
+
+    /// Keyboard send shortcut mode (`Return` vs `⌘ + Return` to send).
+    public var composerSendBehavior: AssistantComposerSendBehavior {
+        didSet { defaults.set(composerSendBehavior.rawValue, forKey: composerSendBehaviorKey) }
+    }
+
+    /// Automatically turns large pasted clipboard text into a `.textFile` attachment.
+    public var pasteLargeTextAsAttachment: Bool {
+        didSet { defaults.set(pasteLargeTextAsAttachment, forKey: pasteLargeTextAsAttachmentKey) }
+    }
+
+    /// Minimum character length before pasted text converts into an attachment.
+    public var largeTextPasteThreshold: Int {
+        didSet { defaults.set(max(128, largeTextPasteThreshold), forKey: largeTextPasteThresholdKey) }
+    }
+
+    /// Optional extra instructions appended to the system prompt (language, style, rules).
+    public var additionalSystemPrompt: String {
+        didSet { defaults.set(additionalSystemPrompt, forKey: additionalSystemPromptKey) }
+    }
+
+    /// Appends runtime metadata (current date / model name). Turn off for stricter Prompt Caching.
+    public var includeDynamicSystemInfo: Bool {
+        didSet { defaults.set(includeDynamicSystemInfo, forKey: includeDynamicSystemInfoKey) }
     }
 
     /// Globally enabled tool group IDs offered in Agent mode.
@@ -126,12 +153,18 @@ public final class AssistantManager {
     private let contextBudgetKey: String
     private let inlineActivityStepsKey: String
     private let enabledToolGroupsKey: String
+    private let composerSendBehaviorKey: String
+    private let pasteLargeTextAsAttachmentKey: String
+    private let largeTextPasteThresholdKey: String
+    private let additionalSystemPromptKey: String
+    private let includeDynamicSystemInfoKey: String
 
     private let defaults: UserDefaults
     private let diskStore: AssistantConversationDiskStore
     private let remoteClient: RemoteLLMClient
     private var sessions: [UUID: AssistantSession] = [:]
-    @ObservationIgnored private var draftBuffer: [UUID: String] = [:]
+    private var draftBuffer: [UUID: String] = [:]
+    private var draftAttachmentsBuffer: [UUID: [AssistantAttachment]] = [:]
     @ObservationIgnored private var draftPersistTask: Task<Void, Never>?
     @ObservationIgnored private var contextUsageFingerprints: [UUID: Int] = [:]
     @ObservationIgnored private var contextUsageTasks: [UUID: Task<Void, Never>] = [:]
@@ -146,8 +179,10 @@ public final class AssistantManager {
         configuration: AssistantConfiguration = .default,
         providerStore: AIProviderStore? = nil,
         skillStore: AssistantSkillStore? = nil,
+        templateStore: AssistantChatTemplateStore? = nil,
+        mcpService: AssistantMCPService? = nil,
         diskStore: AssistantConversationDiskStore? = nil,
-        remoteClient: RemoteLLMClient = RemoteLLMClient(),
+        remoteClient: RemoteLLMClient? = nil,
         defaults: UserDefaults = .standard
     ) {
         self.configuration = configuration
@@ -163,12 +198,24 @@ public final class AssistantManager {
             categories: configuration.skillCategories,
             defaults: defaults
         )
+        self.templateStore = templateStore ?? AssistantChatTemplateStore(
+            storageNamespace: configuration.storageNamespace,
+            builtInTemplates: configuration.builtInTemplates,
+            defaults: defaults
+        )
+        self.mcpService = mcpService ?? AssistantMCPService(
+            storageNamespace: configuration.storageNamespace,
+            defaults: defaults
+        )
         self.diskStore = diskStore ?? AssistantConversationDiskStore(
             baseDirectory: configuration.diskDirectoryURL,
             directoryName: configuration.diskDirectoryName,
             storageNamespace: configuration.storageNamespace
         )
-        self.remoteClient = remoteClient
+        self.remoteClient = remoteClient ?? RemoteLLMClient(
+            session: RemoteLLMClient.makeStreamingSession(timeoutInterval: configuration.streamingRequestTimeout),
+            requestTimeout: configuration.streamingRequestTimeout
+        )
 
         let ns = configuration.storageNamespace
         self.crossSessionMemoryKey = "\(ns).crossSessionMemory"
@@ -176,12 +223,29 @@ public final class AssistantManager {
         self.contextBudgetKey = "\(ns).contextTokenBudget"
         self.inlineActivityStepsKey = "\(ns).inlineActivitySteps"
         self.enabledToolGroupsKey = "\(ns).enabledToolGroups"
+        self.composerSendBehaviorKey = "\(ns).composerSendBehavior"
+        self.pasteLargeTextAsAttachmentKey = "\(ns).pasteLargeTextAsAttachment"
+        self.largeTextPasteThresholdKey = "\(ns).largeTextPasteThreshold"
+        self.additionalSystemPromptKey = "\(ns).additionalSystemPrompt"
+        self.includeDynamicSystemInfoKey = "\(ns).includeDynamicSystemInfo"
 
         self.crossSessionMemoryEnabled = defaults.object(forKey: crossSessionMemoryKey) as? Bool ?? true
         self.autoCompactContextEnabled = defaults.object(forKey: autoCompactContextKey) as? Bool ?? true
         let savedBudget = defaults.integer(forKey: contextBudgetKey)
         self.contextTokenBudget = savedBudget > 0 ? savedBudget : configuration.defaultContextTokenBudget
         self.inlineActivityStepsEnabled = defaults.bool(forKey: inlineActivityStepsKey)
+        if let rawSendBehavior = defaults.string(forKey: composerSendBehaviorKey),
+           let parsed = AssistantComposerSendBehavior(rawValue: rawSendBehavior)
+        {
+            self.composerSendBehavior = parsed
+        } else {
+            self.composerSendBehavior = configuration.defaultComposerSendBehavior
+        }
+        self.pasteLargeTextAsAttachment = defaults.object(forKey: pasteLargeTextAsAttachmentKey) as? Bool ?? true
+        let savedThreshold = defaults.integer(forKey: largeTextPasteThresholdKey)
+        self.largeTextPasteThreshold = savedThreshold >= 128 ? savedThreshold : configuration.defaultLargeTextPasteThreshold
+        self.additionalSystemPrompt = defaults.string(forKey: additionalSystemPromptKey) ?? ""
+        self.includeDynamicSystemInfo = defaults.object(forKey: includeDynamicSystemInfoKey) as? Bool ?? true
 
         let validGroupIDs = Set(configuration.toolGroups.map(\.id))
         if let rawGroups = defaults.stringArray(forKey: enabledToolGroupsKey) {
@@ -319,6 +383,31 @@ public final class AssistantManager {
         }
     }
 
+    /// Per-conversation in-memory unsent attachments, preserved when switching conversations.
+    public var draftAttachments: [AssistantAttachment] {
+        get { draftAttachmentsBuffer[activeConversationID] ?? [] }
+        set {
+            let cid = activeConversationID
+            if newValue.isEmpty {
+                draftAttachmentsBuffer.removeValue(forKey: cid)
+            } else {
+                draftAttachmentsBuffer[cid] = newValue
+            }
+        }
+    }
+
+    public func draftAttachments(for conversationID: UUID) -> [AssistantAttachment] {
+        draftAttachmentsBuffer[conversationID] ?? []
+    }
+
+    public func setDraftAttachments(_ attachments: [AssistantAttachment], for conversationID: UUID) {
+        if attachments.isEmpty {
+            draftAttachmentsBuffer.removeValue(forKey: conversationID)
+        } else {
+            draftAttachmentsBuffer[conversationID] = attachments
+        }
+    }
+
     public func flushDraft(for conversationID: UUID? = nil) {
         let cid = conversationID ?? activeConversationID
         draftPersistTask?.cancel()
@@ -446,6 +535,11 @@ public final class AssistantManager {
                 skillStore.skill(idOrName: query)
             }))
         }
+        let mcpGroupAllowed = !configuration.toolGroups.contains(where: { $0.id == AssistantToolGroupDescriptor.mcpGroupID })
+            || enabledToolGroupIDs.contains(AssistantToolGroupDescriptor.mcpGroupID)
+        if mcpGroupAllowed {
+            active.append(contentsOf: mcpService.makeAssistantTools())
+        }
         return AssistantToolSet(tools: active, injectReason: true)
     }
 
@@ -477,6 +571,28 @@ public final class AssistantManager {
             config.model = overrideModel
         }
         return config
+    }
+
+    public func activeModelCapabilities(for conversationID: UUID? = nil) -> AssistantModelCapabilities {
+        let cid = conversationID ?? activeConversationID
+        let selection = effectiveSelection(for: cid)
+        let config: AIProviderConfig? = {
+            if case let .custom(providerId) = selection {
+                return resolvedProviderConfig(for: cid, providerId: providerId)
+            }
+            return nil
+        }()
+        return AssistantModelCapabilities.resolved(for: selection, config: config)
+    }
+
+    /// True when `attachments` contains image(s) without text fallbacks and the selected
+    /// model does not advertise `.visual` capability.
+    public func hasUnsupportedVisualAttachments(
+        _ attachments: [AssistantAttachment],
+        for conversationID: UUID? = nil
+    ) -> Bool {
+        guard !activeModelCapabilities(for: conversationID).contains(.visual) else { return false }
+        return attachments.contains(where: \.requiresVisualInput)
     }
 
     public var isReadyToChat: Bool {
@@ -557,6 +673,30 @@ public final class AssistantManager {
         conversations = Self.sorted(conversations)
         diskStore.saveIndex(conversations)
         if select {
+            flushDraft(for: activeConversationID)
+            activeConversationID = conv.id
+        }
+        return conv
+    }
+
+    @discardableResult
+    public func createConversation(
+        from template: AssistantChatTemplate,
+        select: Bool = true
+    ) -> AssistantConversation {
+        let conv = AssistantConversation(
+            title: template.name,
+            icon: template.icon,
+            shouldAutoRename: true,
+            templateID: template.id,
+            templateSystemPrompt: template.systemPrompt,
+            templateInheritDefaultPrompt: template.inheritDefaultPrompt
+        )
+        conversations.insert(conv, at: 0)
+        conversations = Self.sorted(conversations)
+        diskStore.saveIndex(conversations)
+        if select {
+            flushDraft(for: activeConversationID)
             activeConversationID = conv.id
         }
         return conv
@@ -629,6 +769,7 @@ public final class AssistantManager {
         diskStore.saveMessages(clonedMessages, for: cloned.id)
         diskStore.saveIndex(conversations)
         sessions[cloned.id] = makeSessionInstance(conversationID: cloned.id, messages: clonedMessages)
+        flushDraft(for: activeConversationID)
         activeConversationID = cloned.id
         return cloned
     }
@@ -657,6 +798,7 @@ public final class AssistantManager {
             diskStore.saveMessages([msg], for: fresh.id)
             diskStore.saveIndex(conversations)
             sessions[fresh.id] = makeSessionInstance(conversationID: fresh.id, messages: [msg])
+            flushDraft(for: activeConversationID)
             activeConversationID = fresh.id
             return
         }
@@ -676,6 +818,7 @@ public final class AssistantManager {
         conversations.insert(fresh, at: 0)
         conversations = Self.sorted(conversations)
         diskStore.saveIndex(conversations)
+        flushDraft(for: activeConversationID)
         activeConversationID = fresh.id
 
         let newSession = session(for: fresh.id)
@@ -694,6 +837,7 @@ public final class AssistantManager {
         sessions[id]?.stopGenerating()
         sessions.removeValue(forKey: id)
         draftBuffer.removeValue(forKey: id)
+        draftAttachmentsBuffer.removeValue(forKey: id)
         contextUsageCache.removeValue(forKey: id)
         contextUsageFingerprints.removeValue(forKey: id)
         contextUsageTasks[id]?.cancel()
@@ -719,6 +863,7 @@ public final class AssistantManager {
         }
         sessions.removeAll()
         draftBuffer.removeAll()
+        draftAttachmentsBuffer.removeAll()
         contextUsageCache.removeAll()
         contextUsageFingerprints.removeAll()
         for (_, task) in contextUsageTasks { task.cancel() }
@@ -926,9 +1071,37 @@ public final class AssistantManager {
 
     public func buildInstructions(for conversationID: UUID, compactForOnDevice: Bool) -> String {
         let conv = conversation(id: conversationID) ?? activeConversation
-        var prompt = conv.effectiveMode == .ask
+        let baseDefault = conv.effectiveMode == .ask
             ? configuration.askModeSystemPrompt
             : configuration.agentModeSystemPrompt
+
+        var prompt: String
+        if let templatePrompt = conv.templateSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !templatePrompt.isEmpty
+        {
+            if conv.templateInheritDefaultPrompt ?? true {
+                prompt = baseDefault + "\n\n" + templatePrompt
+            } else {
+                prompt = templatePrompt
+            }
+        } else {
+            prompt = baseDefault
+        }
+
+        let extraPrompt = additionalSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extraPrompt.isEmpty {
+            prompt += "\n\n" + extraPrompt
+        }
+
+        if includeDynamicSystemInfo, !compactForOnDevice {
+            let modelLabel = activeModelLabel(for: conversationID)
+            let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+            var infoParts = ["Current date: \(day)"]
+            if !modelLabel.isEmpty {
+                infoParts.append("Active model: \(modelLabel)")
+            }
+            prompt += "\n\n" + infoParts.joined(separator: " · ")
+        }
 
         if let dynamic = dynamicSystemContextProvider?(conv, compactForOnDevice),
            !dynamic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

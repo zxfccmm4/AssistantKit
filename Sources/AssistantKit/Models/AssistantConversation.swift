@@ -54,6 +54,10 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
     public var interactionMode: AssistantInteractionMode?
     /// Per-conversation override for enabling tools (nil = follow global default `true`).
     public var toolsEnabled: Bool?
+    /// Optional chat template metadata applied when creating this conversation.
+    public var templateID: UUID?
+    public var templateSystemPrompt: String?
+    public var templateInheritDefaultPrompt: Bool?
     /// Extensible host-defined metadata (e.g., workspace/project/server scope).
     public var customMetadata: [String: AssistantJSONValue]
 
@@ -85,6 +89,9 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         compactedUpToMessageID: UUID? = nil,
         interactionMode: AssistantInteractionMode? = nil,
         toolsEnabled: Bool? = nil,
+        templateID: UUID? = nil,
+        templateSystemPrompt: String? = nil,
+        templateInheritDefaultPrompt: Bool? = nil,
         customMetadata: [String: AssistantJSONValue] = [:]
     ) {
         self.id = id
@@ -106,6 +113,9 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         self.compactedUpToMessageID = compactedUpToMessageID
         self.interactionMode = interactionMode
         self.toolsEnabled = toolsEnabled
+        self.templateID = templateID
+        self.templateSystemPrompt = templateSystemPrompt
+        self.templateInheritDefaultPrompt = templateInheritDefaultPrompt
         self.customMetadata = customMetadata
     }
 
@@ -114,7 +124,9 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         case lastMessagePreview, messageCount, providerSelection, modelOverride
         case pinnedSkillIDs, draftText, summary, summaryMessageCount
         case compactedSummary, compactedUpToMessageID
-        case interactionMode, toolsEnabled, customMetadata
+        case interactionMode, toolsEnabled
+        case templateID, templateSystemPrompt, templateInheritDefaultPrompt
+        case customMetadata
         // Legacy key decoded into `customMetadata["targetScope"]` if present.
         case targetScope
     }
@@ -140,6 +152,9 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         compactedUpToMessageID = try c.decodeIfPresent(UUID.self, forKey: .compactedUpToMessageID)
         interactionMode = try c.decodeIfPresent(AssistantInteractionMode.self, forKey: .interactionMode)
         toolsEnabled = try c.decodeIfPresent(Bool.self, forKey: .toolsEnabled)
+        templateID = try c.decodeIfPresent(UUID.self, forKey: .templateID)
+        templateSystemPrompt = try c.decodeIfPresent(String.self, forKey: .templateSystemPrompt)
+        templateInheritDefaultPrompt = try c.decodeIfPresent(Bool.self, forKey: .templateInheritDefaultPrompt)
         var meta = try c.decodeIfPresent([String: AssistantJSONValue].self, forKey: .customMetadata) ?? [:]
         if meta["targetScope"] == nil, let legacyScope = try c.decodeIfPresent(AssistantJSONValue.self, forKey: .targetScope) {
             meta["targetScope"] = legacyScope
@@ -168,6 +183,9 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         try c.encodeIfPresent(compactedUpToMessageID, forKey: .compactedUpToMessageID)
         try c.encodeIfPresent(interactionMode, forKey: .interactionMode)
         try c.encodeIfPresent(toolsEnabled, forKey: .toolsEnabled)
+        try c.encodeIfPresent(templateID, forKey: .templateID)
+        try c.encodeIfPresent(templateSystemPrompt, forKey: .templateSystemPrompt)
+        try c.encodeIfPresent(templateInheritDefaultPrompt, forKey: .templateInheritDefaultPrompt)
         if !customMetadata.isEmpty {
             try c.encode(customMetadata, forKey: .customMetadata)
         }

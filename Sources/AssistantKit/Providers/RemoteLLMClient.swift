@@ -73,21 +73,32 @@ public nonisolated struct LLMResponseTurn: Sendable {
 // MARK: - Streaming Client
 
 public nonisolated struct RemoteLLMClient: Sendable {
-    public static let streamingSession: URLSession = {
+    /// Default streaming request timeout (15 minutes) to accommodate long reasoning turns.
+    public static let defaultStreamingTimeout: TimeInterval = 15 * 60
+
+    public static func makeStreamingSession(timeoutInterval: TimeInterval = defaultStreamingTimeout) -> URLSession {
+        let clamped = max(30, timeoutInterval)
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 300
-        config.timeoutIntervalForResource = 900
+        config.timeoutIntervalForRequest = clamped
+        config.timeoutIntervalForResource = max(clamped * 2, 1800)
         config.waitsForConnectivity = true
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
         config.httpShouldUsePipelining = false
         return URLSession(configuration: config)
-    }()
+    }
+
+    public static let streamingSession: URLSession = makeStreamingSession()
 
     private let session: URLSession
+    private let requestTimeout: TimeInterval
 
-    public init(session: URLSession = RemoteLLMClient.streamingSession) {
+    public init(
+        session: URLSession = RemoteLLMClient.streamingSession,
+        requestTimeout: TimeInterval = RemoteLLMClient.defaultStreamingTimeout
+    ) {
         self.session = session
+        self.requestTimeout = max(30, requestTimeout)
     }
 
     public static func isRetryableError(_ error: Error) -> Bool {
@@ -271,8 +282,11 @@ public nonisolated struct RemoteLLMClient: Sendable {
             "messages": wireMessages,
             "stream": true,
         ]
-        if let maxTokens {
-            payload["max_tokens"] = maxTokens
+        if let effectiveMaxTokens = maxTokens ?? config.maxOutputTokens {
+            payload["max_tokens"] = effectiveMaxTokens
+        }
+        if let temp = config.temperature, Self.supportsTemperatureParameter(model: model, wireFormat: .openAIChatCompletions) {
+            payload["temperature"] = min(2.0, max(0.0, temp))
         }
         if !tools.isEmpty {
             payload["tools"] = tools.map { tool -> [String: Any] in
@@ -290,7 +304,7 @@ public nonisolated struct RemoteLLMClient: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 300
+        request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let effectiveToken = (apiKey?.isEmpty == false) ? apiKey : config.kind.defaultAuthToken
@@ -460,11 +474,14 @@ public nonisolated struct RemoteLLMClient: Sendable {
         let defaultMaxTokens = (model.lowercased().contains("3-5") || model.lowercased().contains("3.5")) ? 8192 : 16384
         var payload: [String: Any] = [
             "model": model,
-            "max_tokens": maxTokens ?? defaultMaxTokens,
+            "max_tokens": maxTokens ?? config.maxOutputTokens ?? defaultMaxTokens,
             "system": systemPrompt,
             "messages": wireMessages,
             "stream": true,
         ]
+        if let temp = config.temperature {
+            payload["temperature"] = min(1.0, max(0.0, temp))
+        }
         if !tools.isEmpty {
             payload["tools"] = tools.map { tool -> [String: Any] in
                 [
@@ -477,7 +494,7 @@ public nonisolated struct RemoteLLMClient: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 300
+        request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -564,6 +581,20 @@ public nonisolated struct RemoteLLMClient: Sendable {
         }
 
         return LLMResponseTurn(text: fullText, reasoning: fullReasoning, toolCalls: orderedCalls)
+    }
+
+    private static func supportsTemperatureParameter(model: String, wireFormat: AIWireFormat) -> Bool {
+        guard wireFormat == .openAIChatCompletions else { return true }
+        let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let baseName = lower.split(separator: "/").last.map(String.init) ?? lower
+        // OpenAI o-series reasoning endpoints reject custom temperature values.
+        if baseName == "o1" || baseName.hasPrefix("o1-")
+            || baseName == "o3" || baseName.hasPrefix("o3-")
+            || baseName == "o4" || baseName.hasPrefix("o4-")
+        {
+            return false
+        }
+        return true
     }
 
     private func collectBody(from bytes: URLSession.AsyncBytes) async throws -> String {

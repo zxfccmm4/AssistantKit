@@ -32,6 +32,7 @@ public nonisolated struct AssistantToolGroupDescriptor: Identifiable, Codable, H
     }
 
     public static let skillsGroupID = "skills"
+    public static let mcpGroupID = "mcp"
 
     public static var skillsDefault: AssistantToolGroupDescriptor {
         AssistantToolGroupDescriptor(
@@ -40,6 +41,16 @@ public nonisolated struct AssistantToolGroupDescriptor: Identifiable, Codable, H
             subtitle: String(localized: "Load built-in and custom assistant skills", bundle: .module),
             systemImage: "wand.and.stars",
             isReadOnly: true
+        )
+    }
+
+    public static var mcpDefault: AssistantToolGroupDescriptor {
+        AssistantToolGroupDescriptor(
+            id: mcpGroupID,
+            displayName: String(localized: "MCP Tools", bundle: .module),
+            subtitle: String(localized: "Call tools exposed by configured MCP servers", bundle: .module),
+            systemImage: "puzzlepiece.extension",
+            isReadOnly: false
         )
     }
 }
@@ -121,6 +132,24 @@ public nonisolated struct AssistantPromptPreset: Identifiable, Hashable, Sendabl
     }
 }
 
+// MARK: - Composer Send Behavior
+
+public nonisolated enum AssistantComposerSendBehavior: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Return sends; Command / Shift / Option / Control + Return inserts a newline.
+    case returnToSend
+    /// Return inserts a newline; Command + Return sends (FlowDown `useConfirmationOnSend`).
+    case commandReturnToSend
+
+    public var localizedTitle: String {
+        switch self {
+        case .returnToSend:
+            String(localized: "Return to Send", bundle: .module)
+        case .commandReturnToSend:
+            String(localized: "⌘ + Return to Send", bundle: .module)
+        }
+    }
+}
+
 // MARK: - Assistant Configuration
 
 public nonisolated struct AssistantConfiguration: Sendable {
@@ -150,6 +179,12 @@ public nonisolated struct AssistantConfiguration: Sendable {
     public var skillCategories: [AssistantSkillCategoryDescriptor]
     public var rewriteActions: [AssistantRewriteAction]
     public var defaultWelcomePrompts: [AssistantPromptPreset]
+    public var builtInTemplates: [AssistantChatTemplate]
+    public var defaultComposerSendBehavior: AssistantComposerSendBehavior
+    public var defaultLargeTextPasteThreshold: Int
+    public var streamingRequestTimeout: TimeInterval
+    /// Opt-in native speech dictation button in the composer (requires host Info.plist usage descriptions).
+    public var enableVoiceInput: Bool
 
     /// Tool function names whose invocations should render as structured command/operation cards.
     public var operationToolNames: Set<String>
@@ -180,6 +215,11 @@ public nonisolated struct AssistantConfiguration: Sendable {
         skillCategories: [AssistantSkillCategoryDescriptor] = [.general],
         rewriteActions: [AssistantRewriteAction] = AssistantRewriteAction.defaultPresets,
         defaultWelcomePrompts: [AssistantPromptPreset] = AssistantPromptPreset.defaultPresets,
+        builtInTemplates: [AssistantChatTemplate] = AssistantChatTemplate.defaultTemplates,
+        defaultComposerSendBehavior: AssistantComposerSendBehavior = .returnToSend,
+        defaultLargeTextPasteThreshold: Int = 1_000,
+        streamingRequestTimeout: TimeInterval = 900,
+        enableVoiceInput: Bool = false,
         operationToolNames: Set<String> = [],
         privacyFootnote: String? = nil
     ) {
@@ -252,6 +292,11 @@ public nonisolated struct AssistantConfiguration: Sendable {
         self.skillCategories = skillCategories
         self.rewriteActions = rewriteActions
         self.defaultWelcomePrompts = defaultWelcomePrompts
+        self.builtInTemplates = builtInTemplates
+        self.defaultComposerSendBehavior = defaultComposerSendBehavior
+        self.defaultLargeTextPasteThreshold = max(128, defaultLargeTextPasteThreshold)
+        self.streamingRequestTimeout = max(30, streamingRequestTimeout)
+        self.enableVoiceInput = enableVoiceInput
         self.operationToolNames = operationToolNames
         self.privacyFootnote = privacyFootnote ?? String(
             localized: "API keys are stored securely in your device Keychain.",

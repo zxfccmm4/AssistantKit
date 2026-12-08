@@ -547,6 +547,82 @@ public nonisolated enum AIProviderKind: String, Codable, CaseIterable, Identifia
     }
 }
 
+// MARK: - Model Capabilities
+
+public nonisolated struct AssistantModelCapabilities: OptionSet, Codable, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let visual = AssistantModelCapabilities(rawValue: 1 << 0)
+    public static let tools = AssistantModelCapabilities(rawValue: 1 << 1)
+    public static let reasoning = AssistantModelCapabilities(rawValue: 1 << 2)
+
+    /// Infers capabilities from the active selection and model identifier unless
+    /// `config?.capabilitiesOverride` explicitly specifies them.
+    public static func resolved(
+        for selection: AIActiveSelection,
+        config: AIProviderConfig?
+    ) -> AssistantModelCapabilities {
+        switch selection {
+        case .appleIntelligence, .applePrivateCloudCompute:
+            return [.tools]
+        case .custom:
+            if let override = config?.capabilitiesOverride {
+                return override
+            }
+            return inferred(modelID: config?.model ?? "", providerKind: config?.kind)
+        }
+    }
+
+    public static func inferred(
+        modelID: String,
+        providerKind: AIProviderKind? = nil
+    ) -> AssistantModelCapabilities {
+        let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var caps: AssistantModelCapabilities = [.tools]
+
+        let explicitNonVisualTokens = [
+            "deepseek-reasoner", "deepseek-r1", "deepseek-chat", "deepseek-v3", "deepseek-v2",
+            "o1-mini", "o3-mini", "codellama", "codegemma", "starcoder",
+            "qwen2.5-coder", "qwen-coder", "text-embedding", "whisper",
+        ]
+        let explicitVisualTokens = [
+            "vision", "-vl", "vl-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-4-turbo",
+            "o1", "o3", "o4", "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku",
+            "gemini", "grok-2-vision", "grok-3", "grok-4", "llava", "pixtral", "minicpm-v",
+            "gemma-3", "gemma3", "llama-3.2-11b", "llama-3.2-90b", "llama-4", "molmo", "internvl",
+        ]
+
+        let matchesNonVisual = explicitNonVisualTokens.contains { lower.contains($0) }
+        let matchesVisual = explicitVisualTokens.contains { lower.contains($0) }
+
+        if !matchesNonVisual {
+            if matchesVisual {
+                caps.insert(.visual)
+            } else if let providerKind {
+                switch providerKind {
+                case .openAI, .anthropic, .gemini, .xAI, .anthropicCompatible:
+                    caps.insert(.visual)
+                case .deepSeek, .ollama, .openRouter, .magpie, .openAICompatible:
+                    break
+                }
+            }
+        }
+
+        let reasoningTokens = [
+            "reasoner", "-r1", "o1", "o3", "o4", "thinking", "qwq", "claude-3-7", "claude-sonnet-4", "claude-opus-4", "gemini-2.5",
+        ]
+        if reasoningTokens.contains(where: { lower.contains($0) }) {
+            caps.insert(.reasoning)
+        }
+
+        return caps
+    }
+}
+
 // MARK: - Custom Provider Icon & Config
 
 public nonisolated struct AIProviderCustomIcon: Codable, Hashable, Sendable {
@@ -576,6 +652,12 @@ public nonisolated struct AIProviderConfig: Identifiable, Codable, Hashable, Sen
     public var availableModels: [String]
     public var customUserAgent: String?
     public var customIcon: AIProviderCustomIcon?
+    /// Optional explicit capability override (vision / tools / reasoning).
+    public var capabilitiesOverride: AssistantModelCapabilities?
+    /// Optional sampling temperature (0.0 – 2.0). Nil leaves provider default.
+    public var temperature: Double?
+    /// Optional max output token cap. Nil uses provider default.
+    public var maxOutputTokens: Int?
     public var isEnabled: Bool
     public var createdAt: Date
 
@@ -589,6 +671,9 @@ public nonisolated struct AIProviderConfig: Identifiable, Codable, Hashable, Sen
         availableModels: [String]? = nil,
         customUserAgent: String? = nil,
         customIcon: AIProviderCustomIcon? = nil,
+        capabilitiesOverride: AssistantModelCapabilities? = nil,
+        temperature: Double? = nil,
+        maxOutputTokens: Int? = nil,
         isEnabled: Bool = true,
         createdAt: Date = Date()
     ) {
@@ -601,6 +686,9 @@ public nonisolated struct AIProviderConfig: Identifiable, Codable, Hashable, Sen
         self.availableModels = availableModels ?? kind.recommendedModels
         self.customUserAgent = customUserAgent
         self.customIcon = customIcon
+        self.capabilitiesOverride = capabilitiesOverride
+        self.temperature = temperature
+        self.maxOutputTokens = maxOutputTokens
         self.isEnabled = isEnabled
         self.createdAt = createdAt
     }

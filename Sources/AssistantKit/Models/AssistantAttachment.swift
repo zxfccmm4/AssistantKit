@@ -40,6 +40,8 @@ public nonisolated struct AssistantAttachment: Identifiable, Codable, Equatable,
     public var textContent: String
     /// Optional binary payload (PNG/JPEG data for image attachments).
     public var imageData: Data?
+    /// Optional lightweight thumbnail JPEG data for fast attachment chip rendering.
+    public var previewImageData: Data?
     /// MIME type for image attachments (e.g. "image/png", "image/jpeg").
     public var mimeType: String?
     /// Optional badge metadata (e.g. source name or line/redaction summary).
@@ -53,6 +55,7 @@ public nonisolated struct AssistantAttachment: Identifiable, Codable, Equatable,
         name: String,
         textContent: String = "",
         imageData: Data? = nil,
+        previewImageData: Data? = nil,
         mimeType: String? = nil,
         subtitle: String? = nil,
         iconName: String? = nil
@@ -62,9 +65,29 @@ public nonisolated struct AssistantAttachment: Identifiable, Codable, Equatable,
         self.name = name
         self.textContent = textContent
         self.imageData = imageData
+        self.previewImageData = previewImageData
         self.mimeType = mimeType
         self.subtitle = subtitle
         self.iconName = iconName
+    }
+
+    /// True when this image attachment has no text fallback and requires a vision-capable model.
+    public var requiresVisualInput: Bool {
+        kind == .image && textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Creates a `.textFile` attachment from large pasted text.
+    public static func makePastedTextAttachment(_ text: String, name: String? = nil) -> AssistantAttachment {
+        let lines = text.components(separatedBy: .newlines).count
+        let chars = text.count
+        let title = name ?? String(localized: "Pasted Text.txt", bundle: .module)
+        let subtitle = String(localized: "\(lines) lines · \(chars) chars", bundle: .module)
+        return AssistantAttachment(
+            kind: .textFile,
+            name: title,
+            textContent: text,
+            subtitle: subtitle
+        )
     }
 
     public var systemImage: String {
