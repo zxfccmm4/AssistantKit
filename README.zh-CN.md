@@ -124,7 +124,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.1.0"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.2.0"),
 ]
 ```
 
@@ -383,7 +383,7 @@ category: general
 
 ## 多语言支持
 
-`AssistantKit`（129 条词条）与 `AssistantUI`（322 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
+`AssistantKit`（148 条词条）与 `AssistantUI`（373 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
 
 - 英语（`en`）
 - 简体中文（`zh-Hans`）

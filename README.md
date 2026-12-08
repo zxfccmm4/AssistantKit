@@ -124,7 +124,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.1.0"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.2.0"),
 ]
 ```
 
@@ -383,7 +383,7 @@ category: general
 
 ## Localization
 
-Both `AssistantKit` (129 keys) and `AssistantUI` (322 keys) ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
+Both `AssistantKit` (148 keys) and `AssistantUI` (373 keys) ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
 
 - English (`en`)
 - Simplified Chinese (`zh-Hans`)
