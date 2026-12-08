@@ -399,6 +399,7 @@ public struct AssistantMacView<
     WelcomeSubtitle: View
 >: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.assistantTheme) private var theme
 
     @Bindable var assistant: AssistantManager
@@ -411,7 +412,7 @@ public struct AssistantMacView<
 
     @State private var sidebarWidth: CGFloat = 256
     @State private var showSidebar = true
-    @State private var attachments: [AssistantAttachment] = []
+    @State private var searchFocusTrigger: UUID?
     @State private var showProvidersSheet = false
     @State private var showSkillsSheet = false
     @State private var showModelPopover = false
@@ -458,6 +459,7 @@ public struct AssistantMacView<
                 AssistantMacSidebar(
                     assistant: assistant,
                     showsFooterBar: false,
+                    searchFocusTrigger: searchFocusTrigger,
                     onNewChat: createNewConversation,
                     onOpenProviders: { showProvidersSheet = true },
                     onOpenSkills: { showSkillsSheet = true }
@@ -507,8 +509,8 @@ public struct AssistantMacView<
         .onDisappear {
             assistant.flushDraft()
         }
-        .onChange(of: assistant.activeConversationID) { _, _ in
-            attachments = []
+        .background {
+            keyboardShortcutBridge
         }
         .sheet(isPresented: $showProvidersSheet) {
             AssistantMacProvidersSheet(assistant: assistant)
@@ -614,15 +616,44 @@ public struct AssistantMacView<
             .fixedSize()
             .help(String(localized: "Conversation Actions", bundle: .module))
 
-            Button(action: createNewConversation) {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 24)
-                    .background(theme.accentSolid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            if assistant.templateStore.templates.isEmpty {
+                Button(action: createNewConversation) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 24)
+                        .background(theme.accentSolid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "New Conversation", bundle: .module))
+            } else {
+                Menu {
+                    Button(action: createNewConversation) {
+                        Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
+                    }
+                    Divider()
+                    Section(String(localized: "Templates", bundle: .module)) {
+                        ForEach(assistant.templateStore.templates) { template in
+                            Button {
+                                createConversation(from: template)
+                            } label: {
+                                Text("\(template.icon) \(template.name)")
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 24)
+                        .background(theme.accentSolid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                } primaryAction: {
+                    createNewConversation()
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help(String(localized: "New Conversation", bundle: .module))
             }
-            .buttonStyle(.plain)
-            .help(String(localized: "New Conversation", bundle: .module))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -787,6 +818,18 @@ public struct AssistantMacView<
             Label(String(localized: "Export Markdown…", bundle: .module), systemImage: "square.and.arrow.up")
         }
 
+        Button {
+            copyConversationAsImage(conv)
+        } label: {
+            Label(String(localized: "Copy as Image", bundle: .module), systemImage: "photo")
+        }
+
+        Button {
+            saveConversationAsImage(conv)
+        } label: {
+            Label(String(localized: "Save Image…", bundle: .module), systemImage: "photo.badge.arrow.down")
+        }
+
         Divider()
 
         Button(role: .destructive) {
@@ -820,7 +863,7 @@ public struct AssistantMacView<
                     onTapSkills: { showSkillsSheet = true },
                     onEditToComposer: { text, restored in
                         assistant.draftText = text
-                        attachments = restored
+                        assistant.draftAttachments = restored
                         composerFocused = true
                     }
                 )
@@ -876,13 +919,17 @@ public struct AssistantMacView<
                     get: { assistant.draftText },
                     set: { assistant.draftText = $0 }
                 ),
-                attachments: $attachments,
+                attachments: Binding(
+                    get: { assistant.draftAttachments },
+                    set: { assistant.draftAttachments = $0 }
+                ),
                 focusBinding: $composerFocused,
                 zoomNamespace: zoomNamespace,
                 onOpenSkills: { showSkillsSheet = true },
                 onTapContext: nil,
                 onSend: { text, attached in
                     assistant.draftText = ""
+                    assistant.draftAttachments = []
                     assistant.flushDraft()
                     activeSession.send(text, attachments: attached)
                 },
@@ -896,13 +943,113 @@ public struct AssistantMacView<
         .padding(.bottom, 16)
     }
 
-    // MARK: - Actions
+    // MARK: - Actions & Keyboard Shortcuts
+
+    private var keyboardShortcutBridge: some View {
+        Group {
+            Button("") { createNewConversation() }
+                .keyboardShortcut("n", modifiers: .command)
+            Button("") {
+                if !showSidebar {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+                        showSidebar = true
+                    }
+                }
+                searchFocusTrigger = UUID()
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            Button("") {
+                if activeSession.isStreaming {
+                    activeSession.stopGenerating()
+                }
+            }
+            .keyboardShortcut(".", modifiers: .command)
+            Button("") {
+                copyLatestAssistantReply()
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+        }
+        .labelsHidden()
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 
     private func createNewConversation() {
         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             _ = assistant.createNewConversation()
         }
         composerFocused = true
+    }
+
+    private func createConversation(from template: AssistantChatTemplate) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+            _ = assistant.createConversation(from: template)
+        }
+        composerFocused = true
+    }
+
+    private func copyLatestAssistantReply() {
+        guard let last = activeSession.messages.last(where: {
+            $0.role == .assistant && !$0.trimmedText.isEmpty && !$0.isPlaceholderText
+        }) else { return }
+        AssistantPasteboard.copy(last.trimmedText)
+        flashToast(String(localized: "Copied latest reply", bundle: .module))
+    }
+
+    private func copyConversationAsImage(_ conv: AssistantConversation) {
+        let msgs = assistant.session(for: conv.id).messages
+        guard let png = AssistantConversationCapture.renderPNGData(
+            title: conv.title,
+            subtitle: assistant.activeModelLabel(for: conv.id),
+            messages: msgs,
+            theme: theme,
+            colorScheme: colorScheme
+        ) else { return }
+        AssistantPasteboard.copyImage(png)
+        flashToast(String(localized: "Copied as Image", bundle: .module))
+    }
+
+    private func saveConversationAsImage(_ conv: AssistantConversation) {
+        let msgs = assistant.session(for: conv.id).messages
+        guard let png = AssistantConversationCapture.renderPNGData(
+            title: conv.title,
+            subtitle: assistant.activeModelLabel(for: conv.id),
+            messages: msgs,
+            theme: theme,
+            colorScheme: colorScheme
+        ) else { return }
+
+        let panel = NSSavePanel()
+        let safeTitle = conv.title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).png"
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task.detached(priority: .utility) {
+                try? png.write(to: url, options: .atomic)
+            }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+
+    private func flashToast(_ message: String) {
+        withAnimation(.snappy) { toastMessage = message }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            withAnimation(.snappy) {
+                if toastMessage == message { toastMessage = nil }
+            }
+        }
     }
 
     private func exportConversationMarkdown(_ conv: AssistantConversation) {

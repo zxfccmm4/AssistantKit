@@ -402,6 +402,8 @@ public struct AssistantIOSProvidersView: View {
             Toggle(String(localized: "Cross-Session Memory", bundle: .module), isOn: $assistant.crossSessionMemoryEnabled)
             Toggle(String(localized: "Auto-Compact Long Chats", bundle: .module), isOn: $assistant.autoCompactContextEnabled)
             Toggle(String(localized: "Show Steps Inline", bundle: .module), isOn: $assistant.inlineActivityStepsEnabled)
+            Toggle(String(localized: "Paste Large Text as File", bundle: .module), isOn: $assistant.pasteLargeTextAsAttachment)
+            Toggle(String(localized: "Runtime System Prompt", bundle: .module), isOn: $assistant.includeDynamicSystemInfo)
 
             Picker(String(localized: "Context Budget", bundle: .module), selection: $assistant.contextTokenBudget) {
                 ForEach(assistant.configuration.contextTokenBudgetPresets, id: \.self) { budget in

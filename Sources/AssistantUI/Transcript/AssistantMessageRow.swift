@@ -250,6 +250,8 @@ public struct AssistantUserMessageRow: View {
 
 public struct AssistantAssistantMessageRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.assistantTheme) private var theme
     let message: AssistantChatMessage
     let isStreaming: Bool
     let session: AssistantSession
@@ -330,6 +332,12 @@ public struct AssistantAssistantMessageRow: View {
                 copyText()
             } label: {
                 Label(String(localized: "Copy", bundle: .module), systemImage: "doc.on.doc")
+            }
+
+            Button {
+                copyAsImage()
+            } label: {
+                Label(String(localized: "Copy as Image", bundle: .module), systemImage: "photo")
             }
 
             if let onViewRaw {
@@ -470,6 +478,25 @@ public struct AssistantAssistantMessageRow: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             withAnimation(.snappy(duration: 0.18)) { copied = false }
+        }
+    }
+
+    private func copyAsImage() {
+        let title = assistant.conversation(id: session.conversationID)?.title
+            ?? assistant.configuration.assistantName
+        if let png = AssistantConversationCapture.renderPNGData(
+            title: title,
+            subtitle: message.modelLabel,
+            messages: [message],
+            theme: theme,
+            colorScheme: colorScheme
+        ) {
+            AssistantPasteboard.copyImage(png)
+            withAnimation(.snappy(duration: 0.18)) { copied = true }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(.snappy(duration: 0.18)) { copied = false }
+            }
         }
     }
 

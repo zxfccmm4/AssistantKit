@@ -105,10 +105,14 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
     let canSend: Bool
     let compact: Bool
     let onAttachFiles: () -> Void
+    let onPickPhotos: (() -> Void)?
     let onOpenSkills: (() -> Void)?
     let onTapContext: (() -> Void)?
     let showDismissKeyboard: Bool
     let onDismissKeyboard: (() -> Void)?
+    let showVoiceButton: Bool
+    let isVoiceRecording: Bool
+    let onToggleVoice: (() -> Void)?
     let onSend: (() -> Void)?
     let onStop: (() -> Void)?
     let leadingContent: () -> LeadingContent
@@ -121,10 +125,14 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
         canSend: Bool = false,
         compact: Bool = false,
         onAttachFiles: @escaping () -> Void,
+        onPickPhotos: (() -> Void)? = nil,
         onOpenSkills: (() -> Void)? = nil,
         onTapContext: (() -> Void)? = nil,
         showDismissKeyboard: Bool = false,
         onDismissKeyboard: (() -> Void)? = nil,
+        showVoiceButton: Bool = false,
+        isVoiceRecording: Bool = false,
+        onToggleVoice: (() -> Void)? = nil,
         onSend: (() -> Void)? = nil,
         onStop: (() -> Void)? = nil,
         @ViewBuilder leadingContent: @escaping () -> LeadingContent,
@@ -136,10 +144,14 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
         self.canSend = canSend
         self.compact = compact
         self.onAttachFiles = onAttachFiles
+        self.onPickPhotos = onPickPhotos
         self.onOpenSkills = onOpenSkills
         self.onTapContext = onTapContext
         self.showDismissKeyboard = showDismissKeyboard
         self.onDismissKeyboard = onDismissKeyboard
+        self.showVoiceButton = showVoiceButton
+        self.isVoiceRecording = isVoiceRecording
+        self.onToggleVoice = onToggleVoice
         self.onSend = onSend
         self.onStop = onStop
         self.leadingContent = leadingContent
@@ -204,6 +216,26 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
 
             Spacer(minLength: 4)
 
+            if showVoiceButton, let onToggleVoice {
+                Button(action: onToggleVoice) {
+                    Image(systemName: isVoiceRecording ? "waveform.circle.fill" : "mic")
+                        .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold))
+                        .foregroundStyle(isVoiceRecording ? Color.red : Color.secondary)
+                        .frame(width: compact ? 26 : 30, height: compact ? 26 : 30)
+                        .background(
+                            isVoiceRecording ? Color.red.opacity(0.14) : pillBackground,
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(isVoiceRecording
+                    ? String(localized: "Stop Dictation", bundle: .module)
+                    : String(localized: "Voice Input", bundle: .module))
+                .accessibilityLabel(isVoiceRecording
+                    ? String(localized: "Stop Dictation", bundle: .module)
+                    : String(localized: "Voice Input", bundle: .module))
+            }
+
             if let onSend, let onStop {
                 AssistantSendStopButton(
                     isStreaming: isStreaming,
@@ -220,7 +252,7 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
 
     @ViewBuilder
     private var attachControl: some View {
-        if ExtraAttachContent.self == EmptyView.self {
+        if ExtraAttachContent.self == EmptyView.self && onPickPhotos == nil {
             Button(action: onAttachFiles) {
                 Image(systemName: "plus")
                     .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
@@ -234,6 +266,11 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
         } else {
             Menu {
                 extraAttachContent()
+                if let onPickPhotos {
+                    Button(action: onPickPhotos) {
+                        Label(String(localized: "Photo Library…", bundle: .module), systemImage: "photo.on.rectangle")
+                    }
+                }
                 Button(action: onAttachFiles) {
                     Label(String(localized: "Attach Files or Images…", bundle: .module), systemImage: "paperclip")
                 }
@@ -313,6 +350,34 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
                     systemImage: assistant.inlineActivityStepsEnabled ? "checkmark" : "list.bullet.indent"
                 )
             }
+
+            #if os(macOS)
+            Divider()
+
+            Section(String(localized: "Composer", bundle: .module)) {
+                Button {
+                    assistant.composerSendBehavior = assistant.composerSendBehavior == .returnToSend
+                        ? .commandReturnToSend
+                        : .returnToSend
+                } label: {
+                    Label(
+                        assistant.composerSendBehavior == .commandReturnToSend
+                            ? String(localized: "⌘ + Return to Send", bundle: .module)
+                            : String(localized: "Return to Send", bundle: .module),
+                        systemImage: "return"
+                    )
+                }
+
+                Button {
+                    assistant.pasteLargeTextAsAttachment.toggle()
+                } label: {
+                    Label(
+                        String(localized: "Paste Large Text as File", bundle: .module),
+                        systemImage: assistant.pasteLargeTextAsAttachment ? "checkmark" : "doc.text"
+                    )
+                }
+            }
+            #endif
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: mode == .ask ? "bubble.left" : "wrench.and.screwdriver")

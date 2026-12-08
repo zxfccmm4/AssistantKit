@@ -293,6 +293,20 @@ public enum AssistantPasteboard {
         UIPasteboard.general.string = text
         #endif
     }
+
+    public static func copyImage(_ pngData: Data) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(pngData, forType: .png)
+        if let image = NSImage(data: pngData) {
+            NSPasteboard.general.writeObjects([image])
+        }
+        #elseif canImport(UIKit)
+        if let image = UIImage(data: pngData) {
+            UIPasteboard.general.image = image
+        }
+        #endif
+    }
 }
 
 // MARK: - Apple Intelligence Symbol Compatibility

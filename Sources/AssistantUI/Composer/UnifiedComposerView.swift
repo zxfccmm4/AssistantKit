@@ -13,14 +13,23 @@
 //
 
 import AssistantKit
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 #if os(macOS)
 import AppKit
 #elseif canImport(UIKit)
+import PhotosUI
 import UIKit
 #endif
+
+private struct PendingPDFImport: Identifiable, Sendable {
+    let id = UUID()
+    let url: URL
+    let pageCount: Int
+    let conversationID: UUID
+}
 
 public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: View>: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -44,7 +53,18 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
 
     @State private var showFileImporter = false
     @State private var isDropTargeted = false
+    @State private var pendingPDFImport: PendingPDFImport?
+    @State private var isProcessingAttachment = false
+    @State private var speechController = AssistantSpeechController()
     @FocusState private var internalFocused: Bool
+    #if os(macOS)
+    @State private var macEditorController = MacComposerEditorController()
+    @State private var macEditorFocused = false
+    @State private var macHasLiveText = false
+    #elseif os(iOS)
+    @State private var showPhotosPicker = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    #endif
 
     public init(
         assistant: AssistantManager,
@@ -84,8 +104,17 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var hasUnsupportedVisualInput: Bool {
+        assistant.hasUnsupportedVisualAttachments(attachments, for: session.conversationID)
+    }
+
     private var canSend: Bool {
-        assistant.isReadyToChat && !session.isStreaming && (!trimmedText.isEmpty || !attachments.isEmpty)
+        guard !hasUnsupportedVisualInput else { return false }
+        #if os(macOS)
+        return assistant.isReadyToChat && !session.isStreaming && (!trimmedText.isEmpty || macHasLiveText || !attachments.isEmpty)
+        #else
+        return assistant.isReadyToChat && !session.isStreaming && (!trimmedText.isEmpty || !attachments.isEmpty)
+        #endif
     }
 
     private var effectiveFocus: FocusState<Bool>.Binding {
@@ -93,7 +122,11 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     }
 
     private var isFocused: Bool {
+        #if os(macOS)
+        macEditorFocused || effectiveFocus.wrappedValue
+        #else
         effectiveFocus.wrappedValue
+        #endif
     }
 
     private var showKeyboardDismissButton: Bool {
@@ -146,11 +179,51 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: [.text, .sourceCode, .json, .yaml, .xml, .image, .log, .plainText, .data],
+            allowedContentTypes: [.text, .sourceCode, .json, .yaml, .xml, .image, .pdf, .log, .plainText, .data],
             allowsMultipleSelection: true
         ) { result in
             if case let .success(urls) = result {
                 loadAttachments(from: urls)
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Import PDF", bundle: .module),
+            isPresented: Binding(
+                get: { pendingPDFImport != nil },
+                set: { if !$0 { pendingPDFImport = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingPDFImport
+        ) { pdf in
+            Button(String(localized: "Import as Text", bundle: .module)) {
+                importPDFAsText(pdf)
+            }
+            Button(String(localized: "Convert Pages to Images (\(min(pdf.pageCount, 16)))", bundle: .module)) {
+                importPDFAsImages(pdf)
+            }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                pendingPDFImport = nil
+            }
+        } message: { pdf in
+            Text(String(localized: "\(pdf.url.lastPathComponent) has \(pdf.pageCount) page(s). Choose whether to extract text or render pages as images.", bundle: .module))
+        }
+        #if os(iOS)
+        .photosPicker(
+            isPresented: $showPhotosPicker,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: 4,
+            matching: .images
+        )
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard !items.isEmpty else { return }
+            let picked = items
+            selectedPhotoItems = []
+            loadPhotosPickerItems(picked)
+        }
+        #endif
+        .onDisappear {
+            if speechController.isRecording {
+                speechController.stop(commit: false)
             }
         }
     }
@@ -166,29 +239,113 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 }
             }
 
+            #if os(macOS)
+            MacComposerTextView(
+                text: $text,
+                placeholder: placeholder,
+                compact: compact,
+                maxLines: compact ? 5 : 7,
+                accentColor: theme.accentColor,
+                conversationID: session.conversationID,
+                requestedFocus: effectiveFocus.wrappedValue,
+                sendBehavior: assistant.composerSendBehavior,
+                pasteLargeTextAsAttachment: assistant.pasteLargeTextAsAttachment,
+                largeTextPasteThreshold: assistant.largeTextPasteThreshold,
+                controller: macEditorController,
+                onFocusChanged: { focused in
+                    macEditorFocused = focused
+                    if effectiveFocus.wrappedValue != focused {
+                        effectiveFocus.wrappedValue = focused
+                    }
+                },
+                onHasLiveTextChanged: { hasLive in
+                    if macHasLiveText != hasLive {
+                        macHasLiveText = hasLive
+                    }
+                },
+                onPasteImageData: { rawData in
+                    importImageData(rawData, name: String(localized: "Pasted Image", bundle: .module))
+                },
+                onPasteFileURLs: { urls in
+                    loadAttachments(from: urls)
+                },
+                onPasteLargeText: { pasted in
+                    attachments.append(AssistantAttachment.makePastedTextAttachment(pasted))
+                },
+                onSubmit: submit
+            )
+            .focused(effectiveFocus)
+            .focusEffectDisabled()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: session.conversationID) { _, _ in
+                macHasLiveText = !trimmedText.isEmpty
+            }
+            .onChange(of: text) { _, next in
+                let hasTrimmed = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if hasTrimmed {
+                    if !macHasLiveText { macHasLiveText = true }
+                } else if macHasLiveText && !macEditorController.hasLiveNonWhitespaceText {
+                    macHasLiveText = false
+                }
+            }
+            .padding(.horizontal, compact ? 11 : 14)
+            .padding(.top, attachments.isEmpty ? (compact ? 10 : 12) : 4)
+            #else
             TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(compact ? .subheadline : .body)
                 .lineLimit(1 ... (compact ? 5 : 7))
                 .focused(effectiveFocus)
-                #if os(macOS)
-                .onKeyPress(.return, phases: .down) { keyPress in
-                    if keyPress.modifiers.contains(.shift) {
-                        return .ignored
-                    }
-                    if canSend {
-                        submit()
-                        return .handled
-                    }
-                    return .ignored
-                }
-                #else
                 .onSubmit {
                     submit()
                 }
-                #endif
                 .padding(.horizontal, compact ? 11 : 14)
                 .padding(.top, attachments.isEmpty ? (compact ? 10 : 12) : 4)
+            #endif
+
+            if hasUnsupportedVisualInput {
+                HStack(spacing: 6) {
+                    Image(systemName: "eye.slash")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text(String(localized: "The selected model does not support image inputs. Switch to a vision-capable model or remove the image.", bundle: .module))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, compact ? 11 : 14)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if isProcessingAttachment {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(String(localized: "Processing attachment…", bundle: .module))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, compact ? 11 : 14)
+                .transition(.opacity)
+            }
+
+            if speechController.isRecording {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 7, height: 7)
+                    Text(speechController.liveTranscript.isEmpty
+                        ? String(localized: "Listening…", bundle: .module)
+                        : speechController.liveTranscript)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, compact ? 11 : 14)
+                .transition(.opacity)
+            }
 
             QuickSettingBarView(
                 assistant: assistant,
@@ -203,12 +360,32 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                         showFileImporter = true
                     }
                 },
+                onPickPhotos: {
+                    #if os(iOS)
+                    return { showPhotosPicker = true }
+                    #else
+                    return nil
+                    #endif
+                }(),
                 onOpenSkills: onOpenSkills,
                 onTapContext: onTapContext,
                 showDismissKeyboard: showKeyboardDismissButton,
                 onDismissKeyboard: {
                     effectiveFocus.wrappedValue = false
                     onDismissKeyboard?()
+                },
+                showVoiceButton: assistant.configuration.enableVoiceInput,
+                isVoiceRecording: speechController.isRecording,
+                onToggleVoice: {
+                    speechController.toggle { spoken in
+                        if text.isEmpty {
+                            text = spoken
+                        } else if text.hasSuffix(" ") || text.hasSuffix("\n") {
+                            text += spoken
+                        } else {
+                            text += " " + spoken
+                        }
+                    }
                 },
                 onSend: submit,
                 onStop: { session.stopGenerating() },
@@ -303,11 +480,26 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     }
 
     private func submit() {
+        guard assistant.isReadyToChat, !session.isStreaming, !hasUnsupportedVisualInput else { return }
+        if speechController.isRecording {
+            speechController.stop(commit: true)
+        }
+        #if os(macOS)
+        let rawText = macEditorController.commitAndReadText() ?? text
+        let messageText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !messageText.isEmpty || !attachments.isEmpty else { return }
+        let attached = attachments
+        macEditorController.clearText()
+        macHasLiveText = false
+        text = ""
+        attachments = []
+        #else
         guard canSend else { return }
         let messageText = trimmedText
         let attached = attachments
         text = ""
         attachments = []
+        #endif
         if let onSend {
             onSend(messageText, attached)
         } else {
@@ -316,44 +508,125 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     }
 
     private func loadAttachments(from urls: [URL]) {
+        let targetConversationID = session.conversationID
+        var standardURLs: [URL] = []
         for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let attachment = AssistantAttachmentBuilder.buildAttachment(from: url) else { continue }
-            attachments.append(attachment)
+            if url.pathExtension.lowercased() == "pdf",
+               let pageCount = AssistantAttachmentBuilder.pdfPageCount(at: url),
+               pageCount > 0,
+               pendingPDFImport == nil
+            {
+                pendingPDFImport = PendingPDFImport(url: url, pageCount: pageCount, conversationID: targetConversationID)
+            } else {
+                standardURLs.append(url)
+            }
+        }
+        guard !standardURLs.isEmpty else { return }
+        isProcessingAttachment = true
+        Task.detached(priority: .userInitiated) {
+            var built: [AssistantAttachment] = []
+            for url in standardURLs {
+                if let attachment = AssistantAttachmentBuilder.load(from: url) {
+                    built.append(attachment)
+                }
+            }
+            await MainActor.run {
+                isProcessingAttachment = false
+                guard session.conversationID == targetConversationID else { return }
+                attachments.append(contentsOf: built)
+            }
         }
     }
 
+    private func importImageData(_ rawData: Data, name: String) {
+        let targetConversationID = session.conversationID
+        isProcessingAttachment = true
+        Task.detached(priority: .userInitiated) {
+            let built = AssistantAttachmentBuilder.buildImageAttachment(from: rawData, name: name)
+            await MainActor.run {
+                isProcessingAttachment = false
+                guard let built, session.conversationID == targetConversationID else { return }
+                attachments.append(built)
+            }
+        }
+    }
+
+    private func importPDFAsText(_ pdf: PendingPDFImport) {
+        pendingPDFImport = nil
+        let pdfURL = pdf.url
+        let targetConversationID = pdf.conversationID
+        isProcessingAttachment = true
+        Task {
+            let built = await AssistantAttachmentBuilder.buildPDFTextAttachmentAsync(from: pdfURL)
+            isProcessingAttachment = false
+            guard let built, session.conversationID == targetConversationID else { return }
+            attachments.append(built)
+        }
+    }
+
+    private func importPDFAsImages(_ pdf: PendingPDFImport) {
+        pendingPDFImport = nil
+        let pdfURL = pdf.url
+        let targetConversationID = pdf.conversationID
+        isProcessingAttachment = true
+        Task {
+            let built = await AssistantAttachmentBuilder.renderPDFPagesAsImageAttachmentsAsync(from: pdfURL, maxPages: 16)
+            isProcessingAttachment = false
+            guard !built.isEmpty, session.conversationID == targetConversationID else { return }
+            attachments.append(contentsOf: built)
+        }
+    }
+
+    #if os(iOS)
+    private func loadPhotosPickerItems(_ items: [PhotosPickerItem]) {
+        let targetConversationID = session.conversationID
+        let fallbackName = String(localized: "Photo", bundle: .module)
+        isProcessingAttachment = true
+        Task {
+            var built: [AssistantAttachment] = []
+            for (idx, item) in items.enumerated() {
+                if let rawData = try? await item.loadTransferable(type: Data.self) {
+                    let name = items.count > 1 ? "\(fallbackName) \(idx + 1)" : fallbackName
+                    let att = await Task.detached(priority: .userInitiated) {
+                        AssistantAttachmentBuilder.buildImageAttachment(from: rawData, name: name)
+                    }.value
+                    if let att {
+                        built.append(att)
+                    }
+                }
+            }
+            await MainActor.run {
+                isProcessingAttachment = false
+                guard session.conversationID == targetConversationID else { return }
+                attachments.append(contentsOf: built)
+            }
+        }
+    }
+    #endif
+
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        let targetConversationID = session.conversationID
         var accepted = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 accepted = true
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                     guard let data = item as? Data,
-                          let url = URL(dataRepresentation: data, relativeTo: nil),
-                          let attachment = AssistantAttachmentBuilder.buildAttachment(from: url)
+                          let url = URL(dataRepresentation: data, relativeTo: nil)
                     else { return }
                     Task { @MainActor in
-                        attachments.append(attachment)
+                        guard session.conversationID == targetConversationID else { return }
+                        loadAttachments(from: [url])
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 accepted = true
                 let fallbackName = String(localized: "Dropped Image", bundle: .module)
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data,
-                          let normalized = AssistantAttachmentBuilder.normalizedPNGOrJPEG(from: data)
-                    else { return }
-                    let att = AssistantAttachment(
-                        kind: .image,
-                        name: fallbackName,
-                        imageData: normalized.data,
-                        mimeType: normalized.mimeType,
-                        subtitle: ByteCountFormatter.string(fromByteCount: Int64(normalized.data.count), countStyle: .file)
-                    )
+                    guard let data else { return }
                     Task { @MainActor in
-                        attachments.append(att)
+                        guard session.conversationID == targetConversationID else { return }
+                        importImageData(data, name: fallbackName)
                     }
                 }
             }
@@ -376,18 +649,16 @@ public nonisolated enum AssistantAttachmentBuilder {
     }
 
     public static func buildAttachment(from url: URL) -> AssistantAttachment? {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
-        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
-        if imageExts.contains(ext), let normalized = normalizedPNGOrJPEG(from: data) {
-            return AssistantAttachment(
-                kind: .image,
-                name: name,
-                imageData: normalized.data,
-                mimeType: normalized.mimeType,
-                subtitle: ByteCountFormatter.string(fromByteCount: Int64(normalized.data.count), countStyle: .file)
-            )
+        if ext == "pdf" {
+            return buildPDFTextAttachment(from: url)
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else { return nil }
+        let name = url.lastPathComponent
+        if AssistantImageProcessor.isImageData(data),
+           let imageAttachment = buildImageAttachment(from: data, name: name)
+        {
+            return imageAttachment
         }
         let maxTextBytes = 256_000
         let clipped = data.count > maxTextBytes ? data.prefix(maxTextBytes) : Data(data)
@@ -404,22 +675,113 @@ public nonisolated enum AssistantAttachmentBuilder {
         )
     }
 
+    public static func buildImageAttachment(from rawData: Data, name: String) -> AssistantAttachment? {
+        guard let processed = AssistantImageProcessor.process(data: rawData) else { return nil }
+        let preview = AssistantImageProcessor.previewData(for: processed.data)
+        let sizeText = ByteCountFormatter.string(fromByteCount: Int64(processed.data.count), countStyle: .file)
+        let dimensions = "\(Int(processed.pixelSize.width))×\(Int(processed.pixelSize.height))"
+        return AssistantAttachment(
+            kind: .image,
+            name: name,
+            imageData: processed.data,
+            previewImageData: preview,
+            mimeType: processed.mimeType,
+            subtitle: "\(dimensions) · \(sizeText)"
+        )
+    }
+
+    public static func pdfPageCount(at url: URL) -> Int? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return PDFDocument(url: url)?.pageCount
+    }
+
+    public static func buildPDFTextAttachment(from url: URL) -> AssistantAttachment? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let doc = PDFDocument(url: url) else { return nil }
+        let rawText = doc.string ?? ""
+        let maxChars = 256_000
+        let clipped = rawText.count > maxChars ? String(rawText.prefix(maxChars)) : rawText
+        let subtitle = String(localized: "\(doc.pageCount) pages · PDF", bundle: .module)
+        return AssistantAttachment(
+            kind: .textFile,
+            name: url.lastPathComponent,
+            textContent: clipped,
+            subtitle: subtitle,
+            iconName: "doc.richtext"
+        )
+    }
+
+    public static func renderPDFPagesAsImageAttachments(from url: URL, maxPages: Int = 16) -> [AssistantAttachment] {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let doc = PDFDocument(url: url), doc.pageCount > 0 else { return [] }
+
+        let count = min(doc.pageCount, max(1, maxPages))
+        let baseName = url.deletingPathExtension().lastPathComponent
+        var results: [AssistantAttachment] = []
+
+        for pageIndex in 0 ..< count {
+            guard let page = doc.page(at: pageIndex) else { continue }
+            let bounds = page.bounds(for: .mediaBox)
+            let longest = max(bounds.width, bounds.height)
+            guard longest > 0 else { continue }
+            let scale = min(2.0, CGFloat(AssistantImageProcessor.maxPixelSize) / longest)
+            let width = max(1, Int((bounds.width * scale).rounded()))
+            let height = max(1, Int((bounds.height * scale).rounded()))
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { continue }
+
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -bounds.minX, y: -bounds.minY)
+            page.draw(with: .mediaBox, to: ctx)
+
+            guard let cgImage = ctx.makeImage(),
+                  let processed = AssistantImageProcessor.process(cgImage: cgImage)
+            else { continue }
+            let preview = AssistantImageProcessor.previewData(for: processed.data)
+            let sizeText = ByteCountFormatter.string(fromByteCount: Int64(processed.data.count), countStyle: .file)
+            results.append(
+                AssistantAttachment(
+                    kind: .image,
+                    name: "\(baseName) p.\(pageIndex + 1).\(processed.fileExtension)",
+                    imageData: processed.data,
+                    previewImageData: preview,
+                    mimeType: processed.mimeType,
+                    subtitle: sizeText
+                )
+            )
+        }
+        return results
+    }
+
+    public static func buildPDFTextAttachmentAsync(from url: URL) async -> AssistantAttachment? {
+        await Task.detached(priority: .userInitiated) {
+            buildPDFTextAttachment(from: url)
+        }.value
+    }
+
+    public static func renderPDFPagesAsImageAttachmentsAsync(from url: URL, maxPages: Int = 16) async -> [AssistantAttachment] {
+        await Task.detached(priority: .userInitiated) {
+            renderPDFPagesAsImageAttachments(from: url, maxPages: maxPages)
+        }.value
+    }
+
     public static func normalizedPNGOrJPEG(from rawData: Data) -> (data: Data, mimeType: String)? {
-        #if os(macOS)
-        guard let image = NSImage(data: rawData),
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:])
-        else { return nil }
-        return (png, "image/png")
-        #elseif canImport(UIKit)
-        guard let image = UIImage(data: rawData),
-              let jpeg = image.jpegData(compressionQuality: 0.85)
-        else { return nil }
-        return (jpeg, "image/jpeg")
-        #else
-        return (rawData, "image/png")
-        #endif
+        guard let processed = AssistantImageProcessor.process(data: rawData) else { return nil }
+        return (processed.data, processed.mimeType)
     }
 }
 

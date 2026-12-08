@@ -26,6 +26,7 @@ public struct AssistantMacSidebar: View {
     let onOpenProviders: () -> Void
     let onOpenSkills: () -> Void
     let showsFooterBar: Bool
+    var searchFocusTrigger: UUID?
 
     @State private var searchQuery = ""
     @State private var matchingIDs: Set<UUID>?
@@ -36,6 +37,7 @@ public struct AssistantMacSidebar: View {
     @State private var renameIcon = ""
     @State private var confirmEraseAll = false
     @State private var disintegration = AssistantDisintegrationController()
+    @FocusState private var searchFieldFocused: Bool
 
     public enum AssistantSidebarTab: String, CaseIterable {
         case conversations
@@ -45,6 +47,7 @@ public struct AssistantMacSidebar: View {
         assistant: AssistantManager,
         selectedTab: Binding<AssistantSidebarTab> = .constant(.conversations),
         showsFooterBar: Bool = true,
+        searchFocusTrigger: UUID? = nil,
         onNewChat: @escaping () -> Void,
         onOpenProviders: @escaping () -> Void,
         onOpenSkills: @escaping () -> Void
@@ -52,6 +55,7 @@ public struct AssistantMacSidebar: View {
         self.assistant = assistant
         self._selectedTab = selectedTab
         self.showsFooterBar = showsFooterBar
+        self.searchFocusTrigger = searchFocusTrigger
         self.onNewChat = onNewChat
         self.onOpenProviders = onOpenProviders
         self.onOpenSkills = onOpenSkills
@@ -213,6 +217,12 @@ public struct AssistantMacSidebar: View {
             TextField(String(localized: "Search conversations…", bundle: .module), text: $searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .focused($searchFieldFocused)
+                .onChange(of: searchFocusTrigger) { _, next in
+                    if next != nil {
+                        searchFieldFocused = true
+                    }
+                }
             if !searchQuery.isEmpty {
                 Button {
                     withAnimation(.easeOut(duration: 0.14)) {

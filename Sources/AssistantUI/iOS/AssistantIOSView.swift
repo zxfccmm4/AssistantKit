@@ -286,6 +286,22 @@ public struct AssistantIOSView<
                                 Label(String(localized: "Copy as Markdown", bundle: .module), systemImage: "doc.on.doc")
                             }
 
+                            Button {
+                                let msgs = assistant.session(for: activeConversation.id).messages
+                                if let png = AssistantConversationCapture.renderPNGData(
+                                    title: activeConversation.title,
+                                    subtitle: assistant.activeModelLabel(for: activeConversation.id),
+                                    messages: msgs,
+                                    theme: theme,
+                                    colorScheme: colorScheme
+                                ) {
+                                    AssistantPasteboard.copyImage(png)
+                                    flashToast(String(localized: "Copied as Image", bundle: .module))
+                                }
+                            } label: {
+                                Label(String(localized: "Copy as Image", bundle: .module), systemImage: "photo")
+                            }
+
                             Divider()
 
                             Button(role: .destructive) {
@@ -306,20 +322,47 @@ public struct AssistantIOSView<
                         .accessibilityLabel(String(localized: "Conversation Actions", bundle: .module))
                     }
 
-                    Button {
-                        assistant.createNewConversation()
-                    } label: {
-                        Image(systemName: "square.and.pencil")
+                    if assistant.templateStore.templates.isEmpty {
+                        Button {
+                            assistant.createNewConversation()
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
+                    } else {
+                        Menu {
+                            Button {
+                                assistant.createNewConversation()
+                            } label: {
+                                Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
+                            }
+                            Divider()
+                            Section(String(localized: "Templates", bundle: .module)) {
+                                ForEach(assistant.templateStore.templates) { template in
+                                    Button {
+                                        assistant.createConversation(from: template)
+                                    } label: {
+                                        Text("\(template.icon) \(template.name)")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        } primaryAction: {
+                            assistant.createNewConversation()
+                        }
+                        .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                     }
-                    .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                 }
             }
             .onAppear {
                 inputText = assistant.draftText
+                attachments = assistant.draftAttachments
                 Task { await providerStore.refreshAppleIntelligenceAvailability() }
             }
             .onDisappear {
                 assistant.draftText = inputText
+                assistant.draftAttachments = attachments
                 assistant.isComposerActive = false
                 composerFocused = false
             }
@@ -339,11 +382,16 @@ public struct AssistantIOSView<
             }
             .onChange(of: assistant.activeConversationID) { _, _ in
                 inputText = assistant.draftText
-                attachments = []
+                attachments = assistant.draftAttachments
             }
             .onChange(of: inputText) { _, next in
                 if assistant.draftText != next {
                     assistant.draftText = next
+                }
+            }
+            .onChange(of: attachments) { _, next in
+                if assistant.draftAttachments != next {
+                    assistant.draftAttachments = next
                 }
             }
             .sheet(isPresented: $showHistorySheet) {
@@ -529,6 +577,8 @@ public struct AssistantIOSView<
                         },
                         onSend: { text, attached in
                             assistant.draftText = ""
+                            assistant.draftAttachments = []
+                            assistant.flushDraft()
                             composerFocused = false
                             assistant.isComposerActive = false
                             session.send(text, attachments: attached)
@@ -965,6 +1015,7 @@ private struct AssistantTabBottomAccessoryContent: View {
                     if canSend {
                         let text = trimmedDraft
                         assistant.draftText = ""
+                        assistant.flushDraft()
                         session.send(text)
                         onOpenAssistant?()
                     } else {
@@ -1113,12 +1164,37 @@ public struct AssistantIOSCopilotSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        assistant.createNewConversation()
-                    } label: {
-                        Image(systemName: "square.and.pencil")
+                    if assistant.templateStore.templates.isEmpty {
+                        Button {
+                            assistant.createNewConversation()
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
+                    } else {
+                        Menu {
+                            Button {
+                                assistant.createNewConversation()
+                            } label: {
+                                Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
+                            }
+                            Divider()
+                            Section(String(localized: "Templates", bundle: .module)) {
+                                ForEach(assistant.templateStore.templates) { template in
+                                    Button {
+                                        assistant.createConversation(from: template)
+                                    } label: {
+                                        Text("\(template.icon) \(template.name)")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        } primaryAction: {
+                            assistant.createNewConversation()
+                        }
+                        .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                     }
-                    .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Done", bundle: .module)) { dismiss() }

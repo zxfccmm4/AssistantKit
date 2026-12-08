@@ -760,11 +760,189 @@ public struct AssistantMacProvidersSheet: View {
                             }
                         }
                     }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(String(localized: "Send Shortcut", bundle: .module))
+                            .font(.system(size: 13, weight: .semibold))
+                        Picker("", selection: $assistant.composerSendBehavior) {
+                            ForEach(AssistantComposerSendBehavior.allCases, id: \.self) { mode in
+                                Text(mode.localizedTitle).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $assistant.pasteLargeTextAsAttachment) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Paste Large Text as File", bundle: .module))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "Automatically convert long clipboard text into a text attachment instead of crowding the input box.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $assistant.includeDynamicSystemInfo) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Runtime System Prompt", bundle: .module))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "Include current date and active model in system instructions. Turn off to maximize provider Prompt Caching.", bundle: .module))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(String(localized: "Additional System Prompt", bundle: .module))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(String(localized: "Appended to the system prompt on every conversation (e.g. reply language or formatting preferences).", bundle: .module))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $assistant.additionalSystemPrompt)
+                            .font(.system(size: 12))
+                            .frame(minHeight: 68, maxHeight: 120)
+                            .padding(6)
+                            .background(theme.secondarySurfaceColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(theme.borderColor, lineWidth: 0.5)
+                            )
+                    }
                 }
                 .assistantCard(padding: 16, radius: 14)
+
+                mcpServersCard
             }
             .padding(20)
         }
+    }
+
+    @State private var newMCPName = ""
+    @State private var newMCPEndpoint = ""
+
+    private var mcpServersCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "MCP Servers", bundle: .module))
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(String(localized: "Connect external Model Context Protocol servers over HTTP/SSE to extend Agent tools.", bundle: .module))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !assistant.mcpService.servers.isEmpty {
+                    Button {
+                        Task { await assistant.mcpService.refreshAllEnabledServers() }
+                    } label: {
+                        Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            if assistant.mcpService.servers.isEmpty {
+                Text(String(localized: "No MCP servers configured yet.", bundle: .module))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(assistant.mcpService.servers) { server in
+                    HStack(spacing: 10) {
+                        Toggle("", isOn: Binding(
+                            get: { server.isEnabled },
+                            set: { _ in assistant.mcpService.toggleEnabled(id: server.id) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(server.name)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                let count = assistant.mcpService.discoveredTools[server.id]?.count ?? 0
+                                if count > 0 {
+                                    Text(String(localized: "\(count) tools", bundle: .module))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(theme.accentColor)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(theme.accentFill, in: Capsule())
+                                }
+                            }
+                            Text(server.endpointURL)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let err = assistant.mcpService.lastErrors[server.id] {
+                                Text(err)
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                                    .lineLimit(2)
+                            }
+                        }
+
+                        Spacer()
+
+                        Button {
+                            Task { await assistant.mcpService.refreshTools(for: server.id) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+
+                        Button(role: .destructive) {
+                            assistant.mcpService.delete(id: server.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(10)
+                    .background(theme.secondarySurfaceColor.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField(String(localized: "Server Name", bundle: .module), text: $newMCPName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 120)
+                TextField("https://example.com/mcp", text: $newMCPEndpoint)
+                    .textFieldStyle(.roundedBorder)
+                Button(String(localized: "Add", bundle: .module)) {
+                    let trimmedURL = newMCPEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmedURL.isEmpty else { return }
+                    let name = newMCPName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let created = assistant.mcpService.upsert(
+                        AssistantMCPServerConfig(
+                            name: name.isEmpty ? "MCP" : name,
+                            endpointURL: trimmedURL
+                        )
+                    )
+                    newMCPName = ""
+                    newMCPEndpoint = ""
+                    Task { await assistant.mcpService.refreshTools(for: created.id) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(newMCPEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .assistantCard(padding: 16, radius: 14)
     }
 
     private var activeBadge: some View {

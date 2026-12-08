@@ -148,7 +148,10 @@ private struct AttachmentChip: View {
 
     @ViewBuilder
     private var thumbnail: some View {
-        if attachment.kind == .image, let data = attachment.imageData, let image = platformImage(from: data) {
+        if attachment.kind == .image,
+           let data = attachment.previewImageData ?? attachment.imageData,
+           let image = platformImage(from: data)
+        {
             image
                 .resizable()
                 .scaledToFill()
@@ -192,7 +195,10 @@ public struct AttachmentPreviewSheet: View {
     public var body: some View {
         NavigationStack {
             Group {
-                if attachment.kind == .image, let data = attachment.imageData, let image = platformImage(from: data) {
+                if attachment.kind == .image,
+                   let data = attachment.imageData ?? attachment.previewImageData,
+                   let image = platformImage(from: data)
+                {
                     ScrollView([.horizontal, .vertical]) {
                         image
                             .resizable()
