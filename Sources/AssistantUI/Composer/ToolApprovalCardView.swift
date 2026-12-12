@@ -20,6 +20,7 @@ public struct ToolApprovalCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.assistantTheme) private var theme
+    @Environment(\.assistantHapticStrength) private var hapticStrength
     @State private var showRawArguments = false
 
     public init(
@@ -224,6 +225,7 @@ public struct ToolApprovalCardView: View {
             // Fixed Decision Footer
             HStack(spacing: 8) {
                 Button(role: .destructive) {
+                    AssistantHaptics.play(.warning, strength: hapticStrength)
                     onDecision(.deny)
                 } label: {
                     Text(String(localized: "Don't Allow", bundle: .module))
@@ -238,6 +240,7 @@ public struct ToolApprovalCardView: View {
 
                 if request.allowsOneHourTrust, !request.isDestructive {
                     Button {
+                        AssistantHaptics.play(.success, strength: hapticStrength)
                         onDecision(.approveForOneHour)
                     } label: {
                         Text(String(localized: "Allow 1 Hour", bundle: .module))
@@ -250,6 +253,7 @@ public struct ToolApprovalCardView: View {
                 Spacer(minLength: 4)
 
                 Button {
+                    AssistantHaptics.play(request.isDestructive ? .warning : .success, strength: hapticStrength)
                     onDecision(.approve)
                 } label: {
                     Label(
