@@ -2,6 +2,11 @@
 
 All notable changes to AssistantKit are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com) and follows [Semantic Versioning](https://semver.org).
 
+## 0.3.1 - 2026-12-12
+
+### Fixes
+- **Xcode 26 / Swift 6.3 iOS type-checker compatibility**: Split the deeply nested `List` body inside `AssistantIOSProvidersView.swift` into dedicated `@ViewBuilder` helper sections (`pinnedModelsSection`, `appleIntelligenceSection`, `providerGroupSection`, `providerModelRow`, `vendorFilterMenu`) so `AssistantUI` compiles cleanly for iOS under Xcode 26.x without hitting expression type-checking limits.
+
 ## 0.3.0 - 2026-12-12
 
 ### Features
