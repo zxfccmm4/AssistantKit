@@ -22,7 +22,6 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
 
     @State private var searchQuery = ""
     @State private var matchingIDs: Set<UUID>?
-    @State private var searchTask: Task<Void, Never>?
     @State private var renameTarget: AssistantConversation?
     @State private var confirmEraseAll = false
     @State private var disintegration = AssistantDisintegrationController()
@@ -37,20 +36,18 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
         self.metadataBadges = metadataBadges
     }
 
-    private var sections: [AssistantHistorySection] {
-        AssistantHistoryGrouping.sections(
+    public var body: some View {
+        let currentSections = AssistantHistoryGrouping.sections(
             for: assistant.conversations,
             searchMatchingIDs: matchingIDs
         )
-    }
 
-    public var body: some View {
         NavigationStack {
             Group {
-                if sections.isEmpty {
+                if currentSections.isEmpty {
                     emptyStateView
                 } else {
-                    historyList
+                    historyList(sections: currentSections)
                 }
             }
             .assistantDisintegrationHost(
@@ -92,8 +89,17 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                     .accessibilityLabel(String(localized: "More", bundle: .module))
                 }
             }
-            .onChange(of: searchQuery) { _, next in
-                scheduleSearch(query: next)
+            .task(id: searchQuery) {
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    matchingIDs = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled else { return }
+                let matches = await assistant.searchConversationIDs(query: trimmed)
+                guard !Task.isCancelled else { return }
+                matchingIDs = matches
             }
             .sheet(item: $renameTarget) { conv in
                 AssistantIOSRenameSheet(assistant: assistant, conversation: conv)
@@ -104,7 +110,7 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                 titleVisibility: .visible
             ) {
                 Button(String(localized: "Erase All", bundle: .module), role: .destructive) {
-                    eraseAllWithDisintegration()
+                    eraseAllWithDisintegration(sections: currentSections)
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: {
@@ -118,7 +124,7 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
 
     @ViewBuilder
     private var emptyStateView: some View {
-        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !searchQuery.allSatisfy(\.isWhitespace) {
             ContentUnavailableView.search(text: searchQuery)
         } else {
             ContentUnavailableView {
@@ -143,7 +149,7 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
     /// Renders each conversation in its own structurally identical `Section` so every
     /// card has independent rounded bounds, zero swipe overlap on iOS 26/27, and smooth
     /// upward slide animations when the first item of a bucket is deleted.
-    private var historyList: some View {
+    private func historyList(sections: [AssistantHistorySection]) -> some View {
         List {
             ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
                 Section {
@@ -317,13 +323,25 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                     Label(String(localized: "Compress into New Chat", bundle: .module), systemImage: "arrow.down.right.and.arrow.up.left")
                 }
 
-                ShareLink(item: assistant.exportMarkdown(for: conv.id)) {
+                ShareLink(
+                    item: AssistantMarkdownTransferable(
+                        assistant: assistant,
+                        conversationID: conv.id,
+                        title: conv.title
+                    ),
+                    preview: SharePreview(conv.title)
+                ) {
                     Label(String(localized: "Export Markdown", bundle: .module), systemImage: "square.and.arrow.up")
                 }
 
                 Button {
-                    AssistantPasteboard.copy(assistant.exportMarkdown(for: conv.id))
-                    AssistantHaptics.play(.success, strength: assistant.hapticStrength)
+                    let targetID = conv.id
+                    let strength = assistant.hapticStrength
+                    Task { @MainActor in
+                        let md = await assistant.exportMarkdownAsync(for: targetID)
+                        AssistantPasteboard.copy(md)
+                        AssistantHaptics.play(.success, strength: strength)
+                    }
                 } label: {
                     Label(String(localized: "Copy as Markdown", bundle: .module), systemImage: "doc.on.doc")
                 }
@@ -349,7 +367,7 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
         }
     }
 
-    private func eraseAllWithDisintegration() {
+    private func eraseAllWithDisintegration(sections: [AssistantHistorySection]) {
         let visibleIDs = sections.flatMap { $0.items.map(\.id) }
         disintegration.disintegrateMultiple(
             ids: visibleIDs,
@@ -380,23 +398,6 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                 .foregroundStyle(.tertiary)
         }
     }
-
-    private func scheduleSearch(query: String) {
-        searchTask?.cancel()
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            matchingIDs = nil
-            return
-        }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            let matches = await assistant.searchConversationIDs(query: trimmed)
-            if !Task.isCancelled {
-                matchingIDs = matches
-            }
-        }
-    }
 }
 
 public extension AssistantIOSHistoryView where MetadataBadges == EmptyView {
@@ -413,25 +414,43 @@ private enum AssistantIOSHistoryFormatting {
         return formatter
     }()
 
+    private static let fenceRegex = try? NSRegularExpression(pattern: #"```[a-zA-Z0-9_-]*\s*"#)
+    private static let headingRegex = try? NSRegularExpression(pattern: #"(?m)^#{1,6}\s+"#)
+    private static let whitespaceRegex = try? NSRegularExpression(pattern: #"\s+"#)
+
     static func relativeTimestamp(for date: Date) -> String {
-        let delta = Date().timeIntervalSince(date)
+        let now = Date()
+        let delta = now.timeIntervalSince(date)
         if delta < 45 {
             return relativeDateFormatter.localizedString(fromTimeInterval: 0)
         }
-        return relativeDateFormatter.localizedString(for: date, relativeTo: Date())
+        return relativeDateFormatter.localizedString(for: date, relativeTo: now)
     }
 
     static func cleanedPreview(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         var cleaned = trimmed
-            .replacingOccurrences(of: #"```[a-zA-Z0-9_-]*\s*"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: "```", with: "")
-            .replacingOccurrences(of: #"(?m)^#{1,6}\s+"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "__", with: "")
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.contains("```"), let regex = fenceRegex {
+            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
+                .replacingOccurrences(of: "```", with: "")
+        }
+        if cleaned.contains("#"), let regex = headingRegex {
+            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
+        }
+        if cleaned.contains("**") {
+            cleaned = cleaned.replacingOccurrences(of: "**", with: "")
+        }
+        if cleaned.contains("__") {
+            cleaned = cleaned.replacingOccurrences(of: "__", with: "")
+        }
+        if let regex = whitespaceRegex {
+            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: " ")
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.isEmpty {
             cleaned = trimmed
         }

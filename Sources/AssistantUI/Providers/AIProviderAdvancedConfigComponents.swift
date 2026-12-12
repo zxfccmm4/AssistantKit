@@ -205,17 +205,17 @@ public struct AIProviderAdditionalBodyEditor: View {
         self._jsonText = jsonText
     }
 
-    private var parseResult: Result<[String: AssistantJSONValue], AIProviderBodyFieldsJSONCodec.ParseError> {
-        AIProviderBodyFieldsJSONCodec.parse(jsonText)
-    }
-
     public var body: some View {
+        let parsed = AIProviderBodyFieldsJSONCodec.parse(jsonText)
+        let hasError: Bool = if case .failure = parsed { true } else { false }
+        let borderColor: Color = hasError ? .red.opacity(0.6) : Color.primary.opacity(0.12)
+
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(String(localized: "Additional Body Fields (JSON)", bundle: .module))
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                switch parseResult {
+                switch parsed {
                 case let .success(dict):
                     if !dict.isEmpty {
                         Button(String(localized: "Format", bundle: .module)) {
@@ -253,7 +253,7 @@ public struct AIProviderAdditionalBodyEditor: View {
                             .strokeBorder(borderColor, lineWidth: 0.75)
                     )
 
-                if jsonText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if jsonText.allSatisfy(\.isWhitespace) {
                     Text("{\"reasoning_effort\": \"high\"}")
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.tertiary)
@@ -263,7 +263,7 @@ public struct AIProviderAdditionalBodyEditor: View {
                 }
             }
 
-            if case let .failure(parseError) = parseResult {
+            if case let .failure(parseError) = parsed {
                 Text(parseError.message)
                     .font(.caption2)
                     .foregroundStyle(.red)
@@ -274,13 +274,6 @@ public struct AIProviderAdditionalBodyEditor: View {
             }
         }
         .padding(.vertical, 2)
-    }
-
-    private var borderColor: Color {
-        if case .failure = parseResult {
-            return .red.opacity(0.6)
-        }
-        return Color.primary.opacity(0.12)
     }
 }
 
@@ -440,9 +433,13 @@ public struct AssistantConfigExchangeSheet: View {
     @State private var showFileExporter = false
 
     @State private var importJSON = ""
+    @State private var parsedImportBundle: Result<AssistantConfigExchangeBundle, Error>?
     @State private var replaceExisting = true
     @State private var showFileImporter = false
     @State private var statusBanner: (isError: Bool, message: String)?
+    @State private var copyResetTask: Task<Void, Never>?
+    @State private var refreshTask: Task<Void, Never>?
+    @State private var fileReadTask: Task<Void, Never>?
 
     public init(
         assistant: AssistantManager,
@@ -454,10 +451,13 @@ public struct AssistantConfigExchangeSheet: View {
         self._mode = State(initialValue: initialMode)
     }
 
-    private var parsedImportBundle: Result<AssistantConfigExchangeBundle, Error>? {
-        let trimmed = importJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return Result { try AssistantConfigExchangeBundle.decodeJSONString(trimmed) }
+    private func updateParsedImportBundle(for raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            parsedImportBundle = nil
+            return
+        }
+        parsedImportBundle = Result { try AssistantConfigExchangeBundle.decodeJSONString(trimmed) }
     }
 
     public var body: some View {
@@ -497,6 +497,17 @@ public struct AssistantConfigExchangeSheet: View {
         .task(id: includeSecrets) {
             await refreshExportPreview()
         }
+        .onChange(of: importJSON) { _, next in
+            updateParsedImportBundle(for: next)
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+            refreshTask?.cancel()
+            refreshTask = nil
+            fileReadTask?.cancel()
+            fileReadTask = nil
+        }
         .fileExporter(
             isPresented: $showFileExporter,
             document: ConfigExchangeJSONDocument(text: exportedJSON),
@@ -515,13 +526,21 @@ public struct AssistantConfigExchangeSheet: View {
             switch result {
             case let .success(urls):
                 guard let url = urls.first else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url),
-                   let text = String(data: data, encoding: .utf8)
-                {
-                    importJSON = text
-                    statusBanner = nil
+                fileReadTask?.cancel()
+                fileReadTask = Task { @MainActor in
+                    let loaded: Result<String, Error> = await Task.detached(priority: .userInitiated) {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        return Result { try String(contentsOf: url, encoding: .utf8) }
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    switch loaded {
+                    case let .success(text):
+                        importJSON = text
+                        statusBanner = nil
+                    case let .failure(error):
+                        statusBanner = (true, error.localizedDescription)
+                    }
                 }
             case let .failure(error):
                 statusBanner = (true, error.localizedDescription)
@@ -568,9 +587,11 @@ public struct AssistantConfigExchangeSheet: View {
                 Button {
                     AssistantPasteboard.copy(exportedJSON)
                     AssistantHaptics.play(.success, strength: assistant.hapticStrength)
+                    copyResetTask?.cancel()
                     copiedExport = true
-                    Task { @MainActor in
+                    copyResetTask = Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1.5))
+                        guard !Task.isCancelled else { return }
                         copiedExport = false
                     }
                 } label: {
@@ -716,7 +737,8 @@ public struct AssistantConfigExchangeSheet: View {
                     bundle: .module
                 )
             )
-            Task { await refreshExportPreview() }
+            refreshTask?.cancel()
+            refreshTask = Task { await refreshExportPreview() }
         } catch {
             AssistantHaptics.play(.error, strength: assistant.hapticStrength)
             statusBanner = (true, error.localizedDescription)

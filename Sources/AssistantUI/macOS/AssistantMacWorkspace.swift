@@ -94,6 +94,15 @@ public struct AssistantMacSetupView: View {
     }
 }
 
+private enum AssistantMacWelcomePalette {
+    static let cardTints: [Color] = [
+        AssistantTheme.successColor,
+        .orange,
+        AssistantTheme.secondarySeriesColor,
+        .purple,
+    ]
+}
+
 // MARK: - macOS Rich Welcome Screen
 
 public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
@@ -122,24 +131,16 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
         assistant.configuration.defaultWelcomePrompts
     }
 
-    private var quickSkills: [AssistantSkill] {
-        let pinnedIDs = assistant.pinnedSkillIDs
-        let enabled = assistant.skillStore.enabledSkills
-        let pinned = enabled.filter { pinnedIDs.contains($0.id) }
-        let others = enabled.filter { !pinnedIDs.contains($0.id) }
-        return Array((pinned + others).prefix(6))
-    }
-
-    private static var cardTints: [Color] {
-        [
-            AssistantTheme.successColor,
-            .orange,
-            AssistantTheme.secondarySeriesColor,
-            .purple,
-        ]
-    }
-
     public var body: some View {
+        let enabledSkills = assistant.skillStore.enabledSkills
+        let pinnedIDs = assistant.pinnedSkillIDs
+        let quickSkills: [AssistantSkill] = {
+            let pinned = enabledSkills.filter { pinnedIDs.contains($0.id) }
+            let others = enabledSkills.filter { !pinnedIDs.contains($0.id) }
+            return Array((pinned + others).prefix(6))
+        }()
+        let activeSelection = assistant.effectiveSelection()
+
         ScrollView {
             VStack(spacing: 26) {
                 Spacer(minLength: 26)
@@ -158,7 +159,7 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                             .frame(width: 80, height: 80)
 
                         AIProviderBadgeView(
-                            selection: assistant.effectiveSelection(),
+                            selection: activeSelection,
                             providerStore: assistant.providerStore,
                             size: 48
                         )
@@ -179,7 +180,7 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                         Button(action: onTapModel) {
                             HStack(spacing: 6) {
                                 AIProviderInlineIcon(
-                                    selection: assistant.effectiveSelection(),
+                                    selection: activeSelection,
                                     providerStore: assistant.providerStore,
                                     size: 13
                                 )
@@ -209,7 +210,7 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                         spacing: 12
                     ) {
                         ForEach(Array(prompts.enumerated()), id: \.element.id) { index, preset in
-                            let tint = Self.cardTints[index % Self.cardTints.count]
+                            let tint = AssistantMacWelcomePalette.cardTints[index % AssistantMacWelcomePalette.cardTints.count]
                             AssistantMacQuickPromptCard(
                                 title: preset.title,
                                 subtitle: preset.subtitle,
@@ -232,7 +233,7 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                             if let onTapSkills {
                                 Button(action: onTapSkills) {
                                     HStack(spacing: 3) {
-                                        Text(String(localized: "Browse all (\(assistant.skillStore.enabledSkills.count))", bundle: .module))
+                                        Text(String(localized: "Browse all (\(enabledSkills.count))", bundle: .module))
                                             .font(.system(size: 11, weight: .medium))
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 9, weight: .semibold))
@@ -246,7 +247,7 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(quickSkills) { skill in
-                                    let isPinned = assistant.pinnedSkillIDs.contains(skill.id)
+                                    let isPinned = pinnedIDs.contains(skill.id)
                                     let catIcon = assistant.skillStore.categoryDescriptor(for: skill.category).systemImage
                                     AssistantMacQuickSkillChip(
                                         skill: skill,
@@ -423,6 +424,7 @@ public struct AssistantMacView<
     @State private var renameTitle = ""
     @State private var renameEmoji = ""
     @State private var toastMessage: String?
+    @State private var toastTask: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
     @Namespace private var zoomNamespace
 
@@ -444,11 +446,6 @@ public struct AssistantMacView<
 
     private var activeConversation: AssistantConversation { assistant.activeConversation }
     private var activeSession: AssistantSession { assistant.activeSession }
-
-    private var pinnedSkills: [AssistantSkill] {
-        let ids = assistant.pinnedSkillIDs
-        return assistant.skillStore.enabledSkills.filter { ids.contains($0.id) }
-    }
 
     private var contextRefreshKey: String {
         let conv = activeConversation
@@ -506,10 +503,12 @@ public struct AssistantMacView<
             assistant.scheduleContextUsageRefresh(for: activeConversation.id)
         }
         .assistantHapticStrength(assistant.hapticStrength)
-        .onAppear {
-            Task { await assistant.providerStore.refreshAppleIntelligenceAvailability() }
+        .task {
+            await assistant.providerStore.refreshAppleIntelligenceAvailability()
         }
         .onDisappear {
+            toastTask?.cancel()
+            toastTask = nil
             assistant.flushDraft()
         }
         .background {
@@ -564,13 +563,23 @@ public struct AssistantMacView<
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            historyToggleButton
-            providerAndModelPill
+            MacHistoryToggleButton(
+                assistant: assistant,
+                showSidebar: $showSidebar
+            )
+            MacProviderModelPill(
+                assistant: assistant,
+                showModelPopover: $showModelPopover,
+                onOpenProvidersSheet: { showProvidersSheet = true }
+            )
             scopeToolbarContent()
 
             Spacer(minLength: 8)
 
-            contextUsageButton
+            MacContextUsageButton(
+                assistant: assistant,
+                showContextPopover: $showContextPopover
+            )
 
             Button {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
@@ -670,127 +679,6 @@ public struct AssistantMacView<
         .padding(.vertical, 10)
     }
 
-    private var historyToggleButton: some View {
-        let backgroundCount = assistant.backgroundActivityCount
-        let hasBackgroundApproval = assistant.pendingApprovalConversationIDs.contains { $0 != assistant.activeConversationID }
-
-        return Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
-                showSidebar.toggle()
-            }
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(showSidebar ? theme.accentColor : .secondary)
-                    .frame(width: 26, height: 24)
-                    .background(
-                        showSidebar ? theme.accentFill : Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-
-                if backgroundCount > 0 {
-                    Circle()
-                        .fill(hasBackgroundApproval ? Color.orange : theme.accentColor)
-                        .frame(width: 7, height: 7)
-                        .offset(x: 2, y: -1.5)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .help(String(localized: "Toggle Sidebar", bundle: .module))
-    }
-
-    private var providerAndModelPill: some View {
-        Button {
-            showModelPopover.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                AIProviderInlineIcon(
-                    selection: assistant.effectiveSelection(),
-                    providerStore: assistant.providerStore,
-                    size: 14
-                )
-
-                Text(assistant.activeProviderLabel)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                let model = assistant.activeModelLabel()
-                if !model.isEmpty {
-                    Text(model)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(Color.primary.opacity(0.05), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $showModelPopover, arrowEdge: .bottom) {
-            AssistantMacProviderModelPopover(
-                assistant: assistant,
-                conversationID: assistant.activeConversationID,
-                onOpenProvidersSheet: { showProvidersSheet = true }
-            )
-        }
-    }
-
-    private var contextUsageButton: some View {
-        let usage = assistant.cachedContextUsage(for: activeConversation.id)
-        let ratio = usage.budget > 0 ? min(1.0, max(0.0, Double(usage.usedTokens) / Double(usage.budget))) : 0
-        let ringColor: Color = ratio >= 0.90
-            ? AssistantTheme.dangerColor
-            : (ratio >= 0.75 ? AssistantTheme.warningColor : theme.accentColor)
-        let textColor: Color = ratio >= 0.90
-            ? AssistantTheme.dangerColor
-            : (ratio >= 0.75 ? AssistantTheme.warningColor : .secondary)
-
-        return Button {
-            showContextPopover.toggle()
-        } label: {
-            HStack(spacing: 5.5) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.primary.opacity(0.14), lineWidth: 1.75)
-                    Circle()
-                        .trim(from: 0, to: max(0.06, ratio))
-                        .stroke(ringColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 12, height: 12)
-
-                Text("\(AssistantMacContextUsagePopover.formatCompactTokens(usage.usedTokens)) / \(AssistantMacContextUsagePopover.formatCompactTokens(usage.budget))")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(textColor)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                ratio >= 0.75 ? ringColor.opacity(0.14) : Color.primary.opacity(0.05),
-                in: Capsule()
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(String(localized: "Context Budget", bundle: .module))
-        .popover(isPresented: $showContextPopover, arrowEdge: .bottom) {
-            AssistantMacContextUsagePopover(
-                assistant: assistant,
-                conversationID: assistant.activeConversationID
-            )
-        }
-    }
-
     @ViewBuilder
     private var activeConversationMenuItems: some View {
         let conv = activeConversation
@@ -879,79 +767,17 @@ public struct AssistantMacView<
                     }
                 )
 
-                composerDock
+                AssistantMacComposerDock(
+                    assistant: assistant,
+                    session: activeSession,
+                    composerFocused: $composerFocused,
+                    zoomNamespace: zoomNamespace,
+                    onOpenSkills: { showSkillsSheet = true },
+                    leadingComposerSettings: leadingComposerSettings,
+                    extraAttachActions: extraAttachActions
+                )
             }
         }
-    }
-
-    private var composerDock: some View {
-        VStack(spacing: 7) {
-            if !assistant.inlineActivityStepsEnabled {
-                AssistantMacLiveOperationStrip(session: activeSession)
-            }
-
-            if !pinnedSkills.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(pinnedSkills) { skill in
-                            HStack(spacing: 4.5) {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.orange)
-                                Text(skill.name)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Button {
-                                    withAnimation(.snappy(duration: 0.18)) {
-                                        assistant.togglePinnedSkill(skill.id)
-                                    }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help(String(localized: "Unpin from Chat", bundle: .module))
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.orange.opacity(0.13), in: Capsule())
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-
-            UnifiedComposerView(
-                assistant: assistant,
-                session: activeSession,
-                text: Binding(
-                    get: { assistant.draftText },
-                    set: { assistant.draftText = $0 }
-                ),
-                attachments: Binding(
-                    get: { assistant.draftAttachments },
-                    set: { assistant.draftAttachments = $0 }
-                ),
-                focusBinding: $composerFocused,
-                zoomNamespace: zoomNamespace,
-                onOpenSkills: { showSkillsSheet = true },
-                onTapContext: nil,
-                onSend: { text, attached in
-                    assistant.draftText = ""
-                    assistant.draftAttachments = []
-                    assistant.flushDraft()
-                    activeSession.send(text, attachments: attached)
-                },
-                leadingSettings: leadingComposerSettings,
-                extraAttachActions: extraAttachActions
-            )
-        }
-        .frame(maxWidth: 820)
-        .padding(.horizontal, 22)
-        .padding(.top, 6)
-        .padding(.bottom, 16)
     }
 
     // MARK: - Actions & Keyboard Shortcuts
@@ -1022,41 +848,12 @@ public struct AssistantMacView<
         flashToast(String(localized: "Copied as Image", bundle: .module))
     }
 
-    private func saveConversationAsImage(_ conv: AssistantConversation) {
-        let msgs = assistant.session(for: conv.id).messages
-        guard let png = AssistantConversationCapture.renderPNGData(
-            title: conv.title,
-            subtitle: assistant.activeModelLabel(for: conv.id),
-            messages: msgs,
-            theme: theme,
-            colorScheme: colorScheme
-        ) else { return }
-
-        let panel = NSSavePanel()
-        let safeTitle = conv.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).png"
-        panel.allowedContentTypes = [.png]
-        panel.canCreateDirectories = true
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task.detached(priority: .utility) {
-                try? png.write(to: url, options: .atomic)
-            }
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            panel.beginSheetModal(for: window, completionHandler: finish)
-        } else {
-            panel.begin(completionHandler: finish)
-        }
-    }
-
     private func flashToast(_ message: String) {
+        toastTask?.cancel()
         withAnimation(.snappy) { toastMessage = message }
-        Task { @MainActor in
+        toastTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
             withAnimation(.snappy) {
                 if toastMessage == message { toastMessage = nil }
             }
@@ -1064,26 +861,261 @@ public struct AssistantMacView<
     }
 
     private func exportConversationMarkdown(_ conv: AssistantConversation) {
-        let md = assistant.exportMarkdown(for: conv.id)
-        let panel = NSSavePanel()
-        let safeTitle = conv.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).md"
-        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-        panel.canCreateDirectories = true
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task.detached(priority: .utility) {
-                try? md.write(to: url, atomically: true, encoding: .utf8)
+        let convID = conv.id
+        let title = conv.title
+        Task { @MainActor in
+            let md = await assistant.exportMarkdownAsync(for: convID)
+            let panel = NSSavePanel()
+            let safeTitle = title
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).md"
+            panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+            panel.canCreateDirectories = true
+            let finish: (NSApplication.ModalResponse) -> Void = { response in
+                guard response == .OK, let url = panel.url else { return }
+                Task.detached(priority: .utility) {
+                    try? md.write(to: url, atomically: true, encoding: .utf8)
+                }
+            }
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
             }
         }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            panel.beginSheetModal(for: window, completionHandler: finish)
-        } else {
-            panel.begin(completionHandler: finish)
+    }
+}
+
+// MARK: - Isolated Toolbar & Composer Dock Subviews
+
+private struct MacHistoryToggleButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.assistantTheme) private var theme
+    let assistant: AssistantManager
+    @Binding var showSidebar: Bool
+
+    var body: some View {
+        let backgroundCount = assistant.backgroundActivityCount
+        let hasBackgroundApproval = assistant.pendingApprovalConversationIDs.contains { $0 != assistant.activeConversationID }
+
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+                showSidebar.toggle()
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(showSidebar ? theme.accentColor : .secondary)
+                    .frame(width: 26, height: 24)
+                    .background(
+                        showSidebar ? theme.accentFill : Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+
+                if backgroundCount > 0 {
+                    Circle()
+                        .fill(hasBackgroundApproval ? Color.orange : theme.accentColor)
+                        .frame(width: 7, height: 7)
+                        .offset(x: 2, y: -1.5)
+                }
+            }
         }
+        .buttonStyle(.plain)
+        .help(String(localized: "Toggle Sidebar", bundle: .module))
+    }
+}
+
+private struct MacProviderModelPill: View {
+    let assistant: AssistantManager
+    @Binding var showModelPopover: Bool
+    let onOpenProvidersSheet: () -> Void
+
+    var body: some View {
+        Button {
+            showModelPopover.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                AIProviderInlineIcon(
+                    selection: assistant.effectiveSelection(),
+                    providerStore: assistant.providerStore,
+                    size: 14
+                )
+
+                Text(assistant.activeProviderLabel)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                let model = assistant.activeModelLabel()
+                if !model.isEmpty {
+                    Text(model)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModelPopover, arrowEdge: .bottom) {
+            AssistantMacProviderModelPopover(
+                assistant: assistant,
+                conversationID: assistant.activeConversationID,
+                onOpenProvidersSheet: onOpenProvidersSheet
+            )
+        }
+    }
+}
+
+private struct MacContextUsageButton: View {
+    @Environment(\.assistantTheme) private var theme
+    let assistant: AssistantManager
+    @Binding var showContextPopover: Bool
+
+    var body: some View {
+        let convID = assistant.activeConversationID
+        let usage = assistant.cachedContextUsage(for: convID)
+        let ratio = usage.budget > 0 ? min(1.0, max(0.0, Double(usage.usedTokens) / Double(usage.budget))) : 0
+        let ringColor: Color = ratio >= 0.90
+            ? AssistantTheme.dangerColor
+            : (ratio >= 0.75 ? AssistantTheme.warningColor : theme.accentColor)
+        let textColor: Color = ratio >= 0.90
+            ? AssistantTheme.dangerColor
+            : (ratio >= 0.75 ? AssistantTheme.warningColor : .secondary)
+
+        Button {
+            showContextPopover.toggle()
+        } label: {
+            HStack(spacing: 5.5) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 1.75)
+                    Circle()
+                        .trim(from: 0, to: max(0.06, ratio))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 12, height: 12)
+
+                Text("\(AssistantMacContextUsagePopover.formatCompactTokens(usage.usedTokens)) / \(AssistantMacContextUsagePopover.formatCompactTokens(usage.budget))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(textColor)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                ratio >= 0.75 ? ringColor.opacity(0.14) : Color.primary.opacity(0.05),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Context Budget", bundle: .module))
+        .popover(isPresented: $showContextPopover, arrowEdge: .bottom) {
+            AssistantMacContextUsagePopover(
+                assistant: assistant,
+                conversationID: convID
+            )
+        }
+    }
+}
+
+private struct AssistantMacComposerDock<
+    LeadingComposerSettings: View,
+    ExtraAttachActions: View
+>: View {
+    @Bindable var assistant: AssistantManager
+    let session: AssistantSession
+    let composerFocused: FocusState<Bool>.Binding
+    let zoomNamespace: Namespace.ID
+    let onOpenSkills: () -> Void
+    let leadingComposerSettings: () -> LeadingComposerSettings
+    let extraAttachActions: () -> ExtraAttachActions
+
+    var body: some View {
+        let pinnedIDs = assistant.pinnedSkillIDs
+        let pinnedSkills = pinnedIDs.isEmpty
+            ? []
+            : assistant.skillStore.enabledSkills.filter { pinnedIDs.contains($0.id) }
+
+        VStack(spacing: 7) {
+            if !assistant.inlineActivityStepsEnabled {
+                AssistantMacLiveOperationStrip(session: session)
+            }
+
+            if !pinnedSkills.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(pinnedSkills) { skill in
+                            HStack(spacing: 4.5) {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.orange)
+                                Text(skill.name)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Button {
+                                    withAnimation(.snappy(duration: 0.18)) {
+                                        assistant.togglePinnedSkill(skill.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(String(localized: "Unpin from Chat", bundle: .module))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.13), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            UnifiedComposerView(
+                assistant: assistant,
+                session: session,
+                text: Binding(
+                    get: { assistant.draftText },
+                    set: { assistant.draftText = $0 }
+                ),
+                attachments: Binding(
+                    get: { assistant.draftAttachments },
+                    set: { assistant.draftAttachments = $0 }
+                ),
+                focusBinding: composerFocused,
+                zoomNamespace: zoomNamespace,
+                onOpenSkills: onOpenSkills,
+                onTapContext: nil,
+                onSend: { text, attached in
+                    assistant.draftText = ""
+                    assistant.draftAttachments = []
+                    assistant.flushDraft()
+                    session.send(text, attachments: attached)
+                },
+                leadingSettings: leadingComposerSettings,
+                extraAttachActions: extraAttachActions
+            )
+        }
+        .frame(maxWidth: 820)
+        .padding(.horizontal, 22)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
     }
 }
 
@@ -1177,22 +1209,20 @@ private struct AssistantMacLiveOperationStrip: View {
 
     var body: some View {
         let activeOp = session.activeOperation
+        let shouldPulse = activeOp != nil && !reduceMotion && scenePhase == .active
         Group {
             if let op = activeOp {
                 HStack(spacing: 9) {
                     ZStack {
-                        if !reduceMotion && scenePhase == .active {
+                        if shouldPulse {
                             Circle()
                                 .fill(theme.accentColor.opacity(0.28))
                                 .frame(width: 14, height: 14)
                                 .scaleEffect(pulse ? 1.35 : 0.85)
                                 .opacity(pulse ? 0.15 : 0.85)
-                                .onAppear {
-                                    withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
-                                        pulse = true
-                                    }
-                                }
+                                .onAppear { syncPulse(active: shouldPulse) }
                                 .onDisappear { pulse = false }
+                                .onChange(of: shouldPulse) { _, active in syncPulse(active: active) }
                         }
                         Circle()
                             .fill(theme.accentColor)
@@ -1233,6 +1263,19 @@ private struct AssistantMacLiveOperationStrip: View {
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: activeOp?.id)
+    }
+
+    private func syncPulse(active: Bool) {
+        if active {
+            guard !pulse else { return }
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        } else if pulse {
+            withAnimation(.default) {
+                pulse = false
+            }
+        }
     }
 }
 #endif

@@ -94,6 +94,10 @@ public struct AssistantIOSSetupView: View {
     }
 }
 
+private enum AssistantIOSWelcomePalette {
+    static let cardTints: [Color] = [.green, .orange, .blue, .purple]
+}
+
 // MARK: - Complete Drop-In iOS / iPadOS View
 
 public struct AssistantIOSView<
@@ -113,8 +117,6 @@ public struct AssistantIOSView<
     let extraAttachActions: () -> ExtraAttachActions
     let welcomeSubtitle: () -> WelcomeSubtitle
 
-    @State private var inputText = ""
-    @State private var attachments: [AssistantAttachment] = []
     @State private var disintegration = AssistantDisintegrationController()
     @State private var showHistorySheet = false
     @State private var showModelPicker = false
@@ -126,7 +128,7 @@ public struct AssistantIOSView<
     @State private var showExportImageSheet = false
     @State private var showRenameSheet = false
     @State private var toastMessage: String?
-    @State private var isComposerFocused = false
+    @State private var toastTask: Task<Void, Never>?
     @State private var focusRequestToken = 0
     @Namespace private var zoomNamespace
 
@@ -178,7 +180,15 @@ public struct AssistantIOSView<
         return false
     }
 
-    private static var cardTints: [Color] { [.green, .orange, .blue, .purple] }
+    private var hasActiveModalSheet: Bool {
+        showHistorySheet
+            || showModelPicker
+            || showProvidersSheet
+            || showSkillsSheet
+            || showTemplatesSheet
+            || showExportImageSheet
+            || showRenameSheet
+    }
 
     public var body: some View {
         NavigationStack {
@@ -285,13 +295,24 @@ public struct AssistantIOSView<
                                 Label(String(localized: "Duplicate", bundle: .module), systemImage: "plus.square.on.square")
                             }
 
-                            ShareLink(item: assistant.exportMarkdown(for: activeConversation.id)) {
+                            ShareLink(
+                                item: AssistantMarkdownTransferable(
+                                    assistant: assistant,
+                                    conversationID: activeConversation.id,
+                                    title: activeConversation.title
+                                ),
+                                preview: SharePreview(activeConversation.title)
+                            ) {
                                 Label(String(localized: "Export Markdown", bundle: .module), systemImage: "square.and.arrow.up")
                             }
 
                             Button {
-                                AssistantPasteboard.copy(assistant.exportMarkdown(for: activeConversation.id))
-                                flashToast(String(localized: "Copied as Markdown", bundle: .module))
+                                let targetID = activeConversation.id
+                                Task { @MainActor in
+                                    let md = await assistant.exportMarkdownAsync(for: targetID)
+                                    AssistantPasteboard.copy(md)
+                                    flashToast(String(localized: "Copied as Markdown", bundle: .module))
+                                }
                             } label: {
                                 Label(String(localized: "Copy as Markdown", bundle: .module), systemImage: "doc.on.doc")
                             }
@@ -392,39 +413,13 @@ public struct AssistantIOSView<
                     .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                 }
             }
-            .onAppear {
-                inputText = assistant.draftText
-                attachments = assistant.draftAttachments
-                Task { await providerStore.refreshAppleIntelligenceAvailability() }
+            .task {
+                await providerStore.refreshAppleIntelligenceAvailability()
             }
             .onDisappear {
-                assistant.draftText = inputText
-                assistant.draftAttachments = attachments
+                toastTask?.cancel()
+                toastTask = nil
                 assistant.isComposerActive = false
-                isComposerFocused = false
-            }
-            .onChange(of: assistant.isComposerActive) { _, active in
-                if active {
-                    inputText = assistant.draftText
-                    attachments = assistant.draftAttachments
-                    if !isComposerFocused {
-                        focusRequestToken &+= 1
-                    }
-                }
-            }
-            .onChange(of: assistant.activeConversationID) { _, _ in
-                inputText = assistant.draftText
-                attachments = assistant.draftAttachments
-            }
-            .onChange(of: inputText) { _, next in
-                if assistant.draftText != next {
-                    assistant.draftText = next
-                }
-            }
-            .onChange(of: attachments) { _, next in
-                if assistant.draftAttachments != next {
-                    assistant.draftAttachments = next
-                }
             }
             .sheet(isPresented: $showHistorySheet) {
                 AssistantIOSHistoryView(assistant: assistant)
@@ -486,7 +481,8 @@ public struct AssistantIOSView<
     // MARK: - Provider Switcher Menu
 
     private var providerSwitcherMenu: some View {
-        Menu {
+        let enabledProviders = providerStore.enabledProviders
+        return Menu {
             if let active = activeCustomProvider {
                 Section(active.name) {
                     Button {
@@ -499,7 +495,7 @@ public struct AssistantIOSView<
                         )
                     }
                 }
-            } else if !providerStore.enabledProviders.isEmpty {
+            } else if !enabledProviders.isEmpty {
                 Button {
                     modelPickerZoomSourceID = nil
                     showModelPicker = true
@@ -535,9 +531,9 @@ public struct AssistantIOSView<
                 }
             }
 
-            if !providerStore.enabledProviders.isEmpty {
+            if !enabledProviders.isEmpty {
                 Section(String(localized: "AI Providers", bundle: .module)) {
-                    ForEach(providerStore.enabledProviders) { provider in
+                    ForEach(enabledProviders) { provider in
                         let selected = effectiveSelection == .custom(providerId: provider.id)
                         Button {
                             AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
@@ -582,19 +578,16 @@ public struct AssistantIOSView<
 
     private var chatContent: some View {
         let session = activeSession
-        let showExpandedComposer = !usesTabBarAccessoryComposer
-            || assistant.isComposerActive
-            || !attachments.isEmpty
-            || session.approvalGate.hasPendingRequest
+        let enabledSkills = skillStore.enabledSkills
 
         return VStack(spacing: 0) {
-            if usesTabBarAccessoryComposer, !skillStore.enabledSkills.isEmpty {
-                pinnedSkillsStrip
+            if usesTabBarAccessoryComposer, !enabledSkills.isEmpty {
+                AssistantIOSPinnedSkillsStrip(assistant: assistant, enabledSkills: enabledSkills)
                     .padding(.bottom, 6)
             }
 
             if !hasContent {
-                emptyChatState
+                emptyChatState(enabledSkills: enabledSkills)
             } else {
                 AssistantTranscriptView(
                     assistant: assistant,
@@ -607,9 +600,8 @@ public struct AssistantIOSView<
                     compact: false,
                     defaultExpandOperations: assistant.inlineActivityStepsEnabled,
                     onEditToComposer: { text, restored in
-                        inputText = text
                         assistant.draftText = text
-                        attachments = restored
+                        assistant.draftAttachments = restored
                         assistant.isComposerActive = true
                         focusRequestToken &+= 1
                     }
@@ -624,76 +616,24 @@ public struct AssistantIOSView<
             toastBottomPadding: 20
         )
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showExpandedComposer {
-                VStack(spacing: 6) {
-                    if !assistant.inlineActivityStepsEnabled {
-                        AssistantIOSLiveOperationStrip(session: session)
-                    }
-
-                    if !usesTabBarAccessoryComposer,
-                       !skillStore.enabledSkills.isEmpty,
-                       !isComposerFocused,
-                       !session.approvalGate.hasPendingRequest
-                    {
-                        pinnedSkillsStrip
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-
-                    UnifiedComposerView(
-                        assistant: assistant,
-                        session: session,
-                        text: $inputText,
-                        attachments: $attachments,
-                        compact: false,
-                        autoFocusOnAppear: usesTabBarAccessoryComposer && assistant.isComposerActive,
-                        focusRequestToken: focusRequestToken,
-                        zoomNamespace: zoomNamespace,
-                        onOpenSkills: { showSkillsSheet = true },
-                        onTapContext: nil,
-                        onDismissKeyboard: {
-                            isComposerFocused = false
-                            if attachments.isEmpty {
-                                assistant.isComposerActive = false
-                            }
-                        },
-                        onFocusChanged: { focused in
-                            isComposerFocused = focused
-                            let hasModalSheet = showHistorySheet
-                                || showModelPicker
-                                || showProvidersSheet
-                                || showSkillsSheet
-                                || showTemplatesSheet
-                                || showExportImageSheet
-                                || showRenameSheet
-                            if !focused, assistant.isComposerActive, attachments.isEmpty, !hasModalSheet {
-                                assistant.isComposerActive = false
-                            }
-                        },
-                        onSend: { text, attached in
-                            assistant.draftText = ""
-                            assistant.draftAttachments = []
-                            assistant.flushDraft()
-                            isComposerFocused = false
-                            assistant.isComposerActive = false
-                            session.send(text, attachments: attached)
-                        },
-                        leadingSettings: leadingComposerSettings,
-                        extraAttachActions: extraAttachActions
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.top, 4)
-                    .padding(.bottom, 10)
-                }
-                .animation(.snappy(duration: 0.2), value: isComposerFocused)
-                .frame(maxWidth: sizeClass == .regular ? 780 : .infinity)
-                .frame(maxWidth: .infinity)
-            }
+            AssistantIOSComposerDockView(
+                assistant: assistant,
+                session: session,
+                usesTabBarAccessoryComposer: usesTabBarAccessoryComposer,
+                sizeClass: sizeClass,
+                hasModalSheet: hasActiveModalSheet,
+                externalFocusRequestToken: focusRequestToken,
+                zoomNamespace: zoomNamespace,
+                onOpenSkills: { showSkillsSheet = true },
+                leadingSettings: leadingComposerSettings,
+                extraAttachActions: extraAttachActions
+            )
         }
     }
 
     // MARK: - Empty Chat State
 
-    private var emptyChatState: some View {
+    private func emptyChatState(enabledSkills: [AssistantSkill]) -> some View {
         ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 7) {
@@ -771,7 +711,7 @@ public struct AssistantIOSView<
                         spacing: 11
                     ) {
                         ForEach(Array(prompts.enumerated()), id: \.element.id) { index, sample in
-                            let tint = Self.cardTints[index % Self.cardTints.count]
+                            let tint = AssistantIOSWelcomePalette.cardTints[index % AssistantIOSWelcomePalette.cardTints.count]
                             Button {
                                 AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
                                 activeSession.send(sample.prompt)
@@ -820,14 +760,14 @@ public struct AssistantIOSView<
                 }
 
                 HStack(spacing: 10) {
-                    if !skillStore.enabledSkills.isEmpty {
+                    if !enabledSkills.isEmpty {
                         Button {
                             showSkillsSheet = true
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "wand.and.stars")
                                     .font(.caption.weight(.semibold))
-                                Text(String(localized: "Browse \(skillStore.enabledSkills.count) Skills", bundle: .module))
+                                Text(String(localized: "Browse \(enabledSkills.count) Skills", bundle: .module))
                                     .font(.caption.weight(.semibold))
                             }
                             .foregroundStyle(.secondary)
@@ -872,13 +812,164 @@ public struct AssistantIOSView<
         .scrollDismissesKeyboard(.interactively)
     }
 
-    // MARK: - Pinned Skills Strip
+    private func flashToast(_ message: String) {
+        toastTask?.cancel()
+        withAnimation(.snappy) { toastMessage = message }
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) {
+                if toastMessage == message { toastMessage = nil }
+            }
+        }
+    }
+}
 
-    private var pinnedSkillsStrip: some View {
+/// Isolated composer dock owning draft text, attachments, and focus state so
+/// keystrokes never invalidate the enclosing `AssistantIOSView` navigation stack
+/// or transcript hierarchy.
+private struct AssistantIOSComposerDockView<
+    ScopeLeadingSettings: View,
+    ExtraAttachActions: View
+>: View {
+    @Bindable var assistant: AssistantManager
+    let session: AssistantSession
+    let usesTabBarAccessoryComposer: Bool
+    let sizeClass: UserInterfaceSizeClass?
+    let hasModalSheet: Bool
+    let externalFocusRequestToken: Int
+    let zoomNamespace: Namespace.ID
+    let onOpenSkills: () -> Void
+    let leadingSettings: () -> ScopeLeadingSettings
+    let extraAttachActions: () -> ExtraAttachActions
+
+    @State private var inputText = ""
+    @State private var attachments: [AssistantAttachment] = []
+    @State private var isComposerFocused = false
+    @State private var localFocusToken = 0
+
+    var body: some View {
+        let showExpandedComposer = !usesTabBarAccessoryComposer
+            || assistant.isComposerActive
+            || !attachments.isEmpty
+            || session.approvalGate.hasPendingRequest
+        let enabledSkills = assistant.skillStore.enabledSkills
+
+        Group {
+            if showExpandedComposer {
+                VStack(spacing: 6) {
+                    if !assistant.inlineActivityStepsEnabled {
+                        AssistantIOSLiveOperationStrip(session: session)
+                    }
+
+                    if !usesTabBarAccessoryComposer,
+                       !enabledSkills.isEmpty,
+                       !isComposerFocused,
+                       !session.approvalGate.hasPendingRequest
+                    {
+                        AssistantIOSPinnedSkillsStrip(assistant: assistant, enabledSkills: enabledSkills)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    UnifiedComposerView(
+                        assistant: assistant,
+                        session: session,
+                        text: $inputText,
+                        attachments: $attachments,
+                        compact: false,
+                        autoFocusOnAppear: usesTabBarAccessoryComposer && assistant.isComposerActive,
+                        focusRequestToken: localFocusToken,
+                        zoomNamespace: zoomNamespace,
+                        onOpenSkills: onOpenSkills,
+                        onTapContext: nil,
+                        onDismissKeyboard: {
+                            isComposerFocused = false
+                            if attachments.isEmpty {
+                                assistant.isComposerActive = false
+                            }
+                        },
+                        onFocusChanged: { focused in
+                            isComposerFocused = focused
+                            if !focused, assistant.isComposerActive, attachments.isEmpty, !hasModalSheet {
+                                assistant.isComposerActive = false
+                            }
+                        },
+                        onSend: { text, attached in
+                            assistant.draftText = ""
+                            assistant.draftAttachments = []
+                            assistant.flushDraft()
+                            isComposerFocused = false
+                            assistant.isComposerActive = false
+                            session.send(text, attachments: attached)
+                        },
+                        leadingSettings: leadingSettings,
+                        extraAttachActions: extraAttachActions
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
+                }
+                .animation(.snappy(duration: 0.2), value: isComposerFocused)
+                .frame(maxWidth: sizeClass == .regular ? 780 : .infinity)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .onAppear {
+            inputText = assistant.draftText
+            attachments = assistant.draftAttachments
+        }
+        .onDisappear {
+            assistant.draftText = inputText
+            assistant.draftAttachments = attachments
+            isComposerFocused = false
+        }
+        .onChange(of: assistant.isComposerActive) { _, active in
+            if active {
+                if inputText != assistant.draftText {
+                    inputText = assistant.draftText
+                }
+                if attachments != assistant.draftAttachments {
+                    attachments = assistant.draftAttachments
+                }
+                if !isComposerFocused {
+                    localFocusToken &+= 1
+                }
+            }
+        }
+        .onChange(of: externalFocusRequestToken) { _, _ in
+            inputText = assistant.draftText
+            attachments = assistant.draftAttachments
+            localFocusToken &+= 1
+        }
+        .onChange(of: assistant.activeConversationID) { _, _ in
+            inputText = assistant.draftText
+            attachments = assistant.draftAttachments
+        }
+        .onChange(of: inputText) { _, next in
+            if assistant.draftText != next {
+                assistant.draftText = next
+            }
+        }
+        .onChange(of: attachments) { _, next in
+            if assistant.draftAttachments != next {
+                assistant.draftAttachments = next
+            }
+        }
+    }
+}
+
+private struct AssistantIOSPinnedSkillsStrip: View {
+    @Environment(\.assistantTheme) private var theme
+    let assistant: AssistantManager
+    let enabledSkills: [AssistantSkill]
+
+    var body: some View {
+        let pinnedIDs = assistant.pinnedSkillIDs
+        let skillStore = assistant.skillStore
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
-                ForEach(skillStore.enabledSkills) { skill in
-                    let pinned = assistant.pinnedSkillIDs.contains(skill.id)
+                ForEach(enabledSkills) { skill in
+                    let pinned = pinnedIDs.contains(skill.id)
                     let catIcon = skillStore.categoryDescriptor(for: skill.category).systemImage
                     Button {
                         withAnimation(.snappy(duration: 0.2)) {
@@ -909,16 +1000,6 @@ public struct AssistantIOSView<
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-        }
-    }
-
-    private func flashToast(_ message: String) {
-        withAnimation(.snappy) { toastMessage = message }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.8))
-            withAnimation(.snappy) {
-                if toastMessage == message { toastMessage = nil }
-            }
         }
     }
 }
@@ -957,23 +1038,21 @@ public struct AssistantIOSLiveOperationStrip: View {
 
     public var body: some View {
         let activeOp = session.activeOperation
+        let shouldPulse = activeOp != nil && !reduceMotion && scenePhase == .active
         Group {
             if let op = activeOp {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
                         ZStack {
-                            if !reduceMotion && scenePhase == .active {
+                            if shouldPulse {
                                 Circle()
                                     .fill(theme.accentColor.opacity(0.28))
                                     .frame(width: 14, height: 14)
                                     .scaleEffect(livePulse ? 1.35 : 0.85)
                                     .opacity(livePulse ? 0.15 : 0.85)
-                                    .onAppear {
-                                        withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
-                                            livePulse = true
-                                        }
-                                    }
+                                    .onAppear { syncPulse(active: shouldPulse) }
                                     .onDisappear { livePulse = false }
+                                    .onChange(of: shouldPulse) { _, active in syncPulse(active: active) }
                             }
                             Circle()
                                 .fill(theme.accentColor)
@@ -1011,6 +1090,19 @@ public struct AssistantIOSLiveOperationStrip: View {
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: activeOp?.id)
+    }
+
+    private func syncPulse(active: Bool) {
+        if active {
+            guard !livePulse else { return }
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                livePulse = true
+            }
+        } else if livePulse {
+            withAnimation(.default) {
+                livePulse = false
+            }
+        }
     }
 }
 
@@ -1080,14 +1172,12 @@ private struct AssistantTabBottomAccessoryContent: View {
 
     private var session: AssistantSession { assistant.activeSession }
     private var isInline: Bool { placement == .inline }
-    private var trimmedDraft: String { assistant.draftText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !session.isStreaming && !trimmedDraft.isEmpty }
 
-    private var displayPromptText: String {
+    private func displayPromptText(trimmedDraft: String, isStreaming: Bool) -> String {
         if !trimmedDraft.isEmpty {
             return trimmedDraft
         }
-        if session.isStreaming {
+        if isStreaming {
             return session.activeToolStatus ?? String(localized: "Thinking…", bundle: .module)
         }
         if let placeholder, !placeholder.isEmpty {
@@ -1099,18 +1189,23 @@ private struct AssistantTabBottomAccessoryContent: View {
     }
 
     var body: some View {
+        let currentSession = session
+        let isStreaming = currentSession.isStreaming
+        let trimmedDraft = assistant.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = !isStreaming && !trimmedDraft.isEmpty
+
         HStack(spacing: 8) {
             Button {
                 assistant.isComposerActive = true
                 onOpenAssistant?()
             } label: {
                 HStack(spacing: 6) {
-                    if session.isStreaming {
+                    if isStreaming {
                         ProgressView().controlSize(.mini)
                     }
-                    Text(displayPromptText)
+                    Text(displayPromptText(trimmedDraft: trimmedDraft, isStreaming: isStreaming))
                         .font(.subheadline)
-                        .foregroundStyle(trimmedDraft.isEmpty && !session.isStreaming ? .secondary : .primary)
+                        .foregroundStyle(trimmedDraft.isEmpty && !isStreaming ? .secondary : .primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -1118,9 +1213,9 @@ private struct AssistantTabBottomAccessoryContent: View {
             }
             .buttonStyle(.plain)
 
-            if session.isStreaming {
+            if isStreaming {
                 Button {
-                    session.stopGenerating()
+                    currentSession.stopGenerating()
                 } label: {
                     Image(systemName: "stop.fill")
                         .font(.caption.weight(.bold))
@@ -1136,7 +1231,7 @@ private struct AssistantTabBottomAccessoryContent: View {
                         let text = trimmedDraft
                         assistant.draftText = ""
                         assistant.flushDraft()
-                        session.send(text)
+                        currentSession.send(text)
                         onOpenAssistant?()
                     } else {
                         assistant.isComposerActive = true
@@ -1185,7 +1280,6 @@ public struct AssistantIOSCopilotSheet: View {
     @State private var pendingAttachments: [AssistantAttachment] = []
     @State private var autoAttachContext = true
     @State private var showTemplatesSheet = false
-    @State private var toastMessage: String?
     @Namespace private var zoomNamespace
 
     public init(
@@ -1326,18 +1420,6 @@ public struct AssistantIOSCopilotSheet: View {
                     Button(String(localized: "Done", bundle: .module)) { dismiss() }
                 }
             }
-            .overlay(alignment: .top) {
-                if let toastMessage {
-                    Text(toastMessage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(theme.accentSolid, in: Capsule())
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -1443,17 +1525,18 @@ public struct AssistantIOSCopilotSheet: View {
     }
 
     private func sendPrompt(_ raw: String, explicitAttachments: [AssistantAttachment]) {
+        let targetSession = session
         if autoAttachContext, let onCaptureContext {
             Task { @MainActor in
                 var all = explicitAttachments
                 if let snap = await onCaptureContext() {
                     all.append(snap)
                 }
-                session.send(raw, attachments: all)
+                targetSession.send(raw, attachments: all)
             }
             return
         }
-        session.send(raw, attachments: explicitAttachments)
+        targetSession.send(raw, attachments: explicitAttachments)
     }
 }
 #endif

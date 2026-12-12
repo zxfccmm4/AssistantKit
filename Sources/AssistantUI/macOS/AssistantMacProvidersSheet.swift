@@ -40,8 +40,7 @@ public struct AssistantMacProvidersSheet: View {
     @State private var selection: Selection? = .appleIntelligence
     @State private var addStep: AddStep = .choosePreset
     @State private var presetSearch = ""
-    @State private var hoveredPresetKind: AIProviderKind?
-    @State private var hoveredModelID: String?
+    @State private var loadedProviderID: String?
 
     @State private var kind: AIProviderKind = .anthropic
     @State private var name = ""
@@ -83,6 +82,9 @@ public struct AssistantMacProvidersSheet: View {
     @State private var fetchMessage: String?
     @State private var fetchError: String?
     @State private var saveError: String?
+    @State private var apiKeyTask: Task<Void, Never>?
+    @State private var connectionTestTask: Task<Void, Never>?
+    @State private var fetchModelsTask: Task<Void, Never>?
 
     @State private var newMCPName = ""
     @State private var newMCPEndpoint = ""
@@ -115,36 +117,26 @@ public struct AssistantMacProvidersSheet: View {
         }
     }
 
+    private var resolvedWireFormat: AIWireFormat {
+        wireFormatOverride ?? kind.wireFormat
+    }
+
+    private var resolvedEndpointPreview: String {
+        let effectiveBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = effectiveBase.isEmpty ? kind.defaultBaseURL : effectiveBase
+        return AIURLBuilder.endpointURL(
+            baseURL: candidate,
+            appendV1: appendV1Suffix,
+            path: resolvedWireFormat.chatEndpointPath
+        )?.absoluteString ?? AIURLBuilder.normalizedBaseURL(candidate, appendV1: appendV1Suffix)
+    }
+
     private var baseModelIDs: [String] {
         discoveredModels.isEmpty ? kind.recommendedModels : discoveredModels
     }
 
-    private var allModelIDs: [String] {
-        AIModelCatalog.deduplicated([model] + pinnedModels + baseModelIDs)
-    }
-
-    private var vendorGroups: [AIModelVendor] {
-        AIModelCatalog.vendorGroups(for: allModelIDs)
-    }
-
-    private var showsBrandIcons: Bool {
-        vendorGroups.filter { $0.brandKind != nil }.count >= 2
-    }
-
     private var hasActiveModelFilter: Bool {
         modelFilter != .all || selectedVendorKey != nil
-    }
-
-    private var partitionedModels: AIModelCatalog.PartitionedModels {
-        AIModelCatalog.partitioned(
-            models: [model] + baseModelIDs,
-            pinnedModels: pinnedModels,
-            recommendedModels: kind.recommendedModels,
-            providerKind: kind,
-            vendorKey: selectedVendorKey,
-            filter: modelFilter,
-            query: modelSearch
-        )
     }
 
     private var additionalBodyParseResult: Result<[String: AssistantJSONValue], AIProviderBodyFieldsJSONCodec.ParseError> {
@@ -153,8 +145,8 @@ public struct AssistantMacProvidersSheet: View {
 
     private var canSave: Bool {
         let bodyValid: Bool = if case .success = additionalBodyParseResult { true } else { false }
-        return !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !baseURL.allSatisfy(\.isWhitespace)
+            && !model.allSatisfy(\.isWhitespace)
             && bodyValid
     }
 
@@ -210,6 +202,9 @@ public struct AssistantMacProvidersSheet: View {
         .onAppear {
             selectInitialItem()
         }
+        .onDisappear {
+            cancelEditorTasks()
+        }
         .task {
             await store.refreshAppleIntelligenceAvailability()
         }
@@ -217,15 +212,18 @@ public struct AssistantMacProvidersSheet: View {
             guard let next else { return }
             switch next {
             case let .provider(id):
-                if let provider = store.provider(id: id) {
+                if loadedProviderID != id, let provider = store.provider(id: id) {
                     loadForEditing(provider)
                 }
             case .addNew:
+                cancelEditorTasks()
+                loadedProviderID = nil
                 addStep = .choosePreset
                 presetSearch = ""
                 resetModelFilters()
             case .appleIntelligence, .preferences:
-                break
+                cancelEditorTasks()
+                loadedProviderID = nil
             }
         }
         .sheet(isPresented: $showIconPicker) {
@@ -547,7 +545,10 @@ public struct AssistantMacProvidersSheet: View {
     }
 
     private var presetGalleryStep: some View {
-        let matchedCategories = AIProviderKind.Category.allCases.filter { !filteredKinds(in: $0).isEmpty }
+        let categorized: [(category: AIProviderKind.Category, kinds: [AIProviderKind])] = AIProviderKind.Category.allCases.compactMap { category in
+            let items = filteredKinds(in: category)
+            return items.isEmpty ? nil : (category, items)
+        }
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -589,14 +590,14 @@ public struct AssistantMacProvidersSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if matchedCategories.isEmpty {
+                if categorized.isEmpty {
                     ContentUnavailableView.search(text: presetSearch)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
                 } else {
-                    ForEach(matchedCategories) { category in
+                    ForEach(categorized, id: \.category.id) { group in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(category.localizedTitle)
+                            Text(group.category.localizedTitle)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
 
@@ -607,8 +608,10 @@ public struct AssistantMacProvidersSheet: View {
                                 ],
                                 spacing: 8
                             ) {
-                                ForEach(filteredKinds(in: category)) { item in
-                                    presetTile(item)
+                                ForEach(group.kinds) { item in
+                                    MacProviderPresetTile(item: item) {
+                                        beginConfiguringNew(item)
+                                    }
                                 }
                             }
                         }
@@ -619,57 +622,6 @@ public struct AssistantMacProvidersSheet: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private func presetTile(_ item: AIProviderKind) -> some View {
-        let isHovered = hoveredPresetKind == item
-        return Button {
-            beginConfiguringNew(item)
-        } label: {
-            HStack(spacing: 10) {
-                AIProviderBadgeView(kind: item, badgeSize: .compact)
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(item.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(item.shortDescription)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                if !item.requiresAPIKey {
-                    Text(String(localized: "No API Key", bundle: .module))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isHovered ? Color.secondary : Color.secondary.opacity(0.45))
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .background(
-                isHovered
-                    ? Color.primary.opacity(0.08)
-                    : Color(nsColor: .controlBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.08), lineWidth: 0.5)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredPresetKind = hovering ? item : (hoveredPresetKind == item ? nil : hoveredPresetKind)
-        }
     }
 
     // MARK: - Provider Editor (Add Step 2 & Edit Existing)
@@ -706,11 +658,11 @@ public struct AssistantMacProvidersSheet: View {
                             if isActive {
                                 activeBadge
                             }
-                            Text(draftConfig.resolvedWireFormat.displayBadgeText)
+                            Text(resolvedWireFormat.displayBadgeText)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
-                        Text(draftConfig.resolvedChatEndpointPreview)
+                        Text(resolvedEndpointPreview)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -910,8 +862,21 @@ public struct AssistantMacProvidersSheet: View {
 
     @ViewBuilder
     private func embeddedModelsSection(existing: AIProviderConfig?) -> some View {
+        let baseModels = baseModelIDs
+        let allModels = AIModelCatalog.deduplicated([model] + pinnedModels + baseModels)
+        let currentVendorGroups = AIModelCatalog.vendorGroups(for: allModels)
+        let currentShowsBrandIcons = currentVendorGroups.filter { $0.brandKind != nil }.count >= 2
+        let partitioned = AIModelCatalog.partitioned(
+            models: [model] + baseModels,
+            pinnedModels: pinnedModels,
+            recommendedModels: kind.recommendedModels,
+            providerKind: kind,
+            vendorKey: selectedVendorKey,
+            filter: modelFilter,
+            query: modelSearch
+        )
         let trimmedQuery = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let exactMatch = allModelIDs.contains { $0.caseInsensitiveCompare(trimmedQuery) == .orderedSame }
+        let exactMatch = !trimmedQuery.isEmpty && allModels.contains { $0.caseInsensitiveCompare(trimmedQuery) == .orderedSame }
 
         Section {
             // Default Model input (full width for long provider-prefixed IDs)
@@ -919,7 +884,7 @@ public struct AssistantMacProvidersSheet: View {
                 .font(.body.monospaced())
 
             // Clean left-aligned inline search + neutral filter menu
-            if allModelIDs.count > 4 {
+            if allModels.count > 4 {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -962,7 +927,7 @@ public struct AssistantMacProvidersSheet: View {
                                 }
                             }
                         }
-                        if showsBrandIcons {
+                        if currentShowsBrandIcons {
                             Section(String(localized: "All Vendors", bundle: .module)) {
                                 Button {
                                     selectedVendorKey = nil
@@ -973,7 +938,7 @@ public struct AssistantMacProvidersSheet: View {
                                         Text(String(localized: "All Vendors", bundle: .module))
                                     }
                                 }
-                                ForEach(vendorGroups) { vendor in
+                                ForEach(currentVendorGroups) { vendor in
                                     Button {
                                         selectedVendorKey = vendor.key
                                     } label: {
@@ -1023,7 +988,7 @@ public struct AssistantMacProvidersSheet: View {
             }
 
             // Embedded model list (renders inline when <= 6 items to avoid clipping; scrolls when long)
-            if partitionedModels.isEmpty {
+            if partitioned.isEmpty {
                 VStack(spacing: 6) {
                     Text(String(localized: "No matching models", bundle: .module))
                         .font(.callout)
@@ -1039,22 +1004,34 @@ public struct AssistantMacProvidersSheet: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             } else {
-                let totalVisible = partitionedModels.pinned.count + partitionedModels.others.count
+                let totalVisible = partitioned.pinned.count + partitioned.others.count
                 let rows = LazyVStack(alignment: .leading, spacing: 1) {
-                    if !partitionedModels.pinned.isEmpty {
+                    if !partitioned.pinned.isEmpty {
                         modelSubheader(String(localized: "Pinned", bundle: .module))
-                        ForEach(partitionedModels.pinned) { info in
-                            embeddedModelRow(info: info, existing: existing)
+                        ForEach(partitioned.pinned) { info in
+                            MacEmbeddedModelRow(
+                                info: info,
+                                showsVendorAvatar: currentShowsBrandIcons,
+                                isSelected: model.caseInsensitiveCompare(info.id) == .orderedSame,
+                                onSelect: { model = info.id },
+                                onTogglePin: { toggleDraftPin(info.id, existing: existing) }
+                            )
                         }
                     }
 
-                    if !partitionedModels.others.isEmpty {
-                        if !partitionedModels.pinned.isEmpty {
+                    if !partitioned.others.isEmpty {
+                        if !partitioned.pinned.isEmpty {
                             modelSubheader(String(localized: "All Models", bundle: .module))
                                 .padding(.top, 6)
                         }
-                        ForEach(partitionedModels.others) { info in
-                            embeddedModelRow(info: info, existing: existing)
+                        ForEach(partitioned.others) { info in
+                            MacEmbeddedModelRow(
+                                info: info,
+                                showsVendorAvatar: currentShowsBrandIcons,
+                                isSelected: model.caseInsensitiveCompare(info.id) == .orderedSame,
+                                onSelect: { model = info.id },
+                                onTogglePin: { toggleDraftPin(info.id, existing: existing) }
+                            )
                         }
                     }
                 }
@@ -1072,7 +1049,7 @@ public struct AssistantMacProvidersSheet: View {
         } header: {
             HStack(spacing: 8) {
                 Text(String(localized: "Models", bundle: .module))
-                Text("(\(allModelIDs.count))")
+                Text("(\(allModels.count))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1095,7 +1072,7 @@ public struct AssistantMacProvidersSheet: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(isFetchingModels || baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isFetchingModels || baseURL.allSatisfy(\.isWhitespace))
                 .help(String(localized: "Fetch Models", bundle: .module))
             }
         } footer: {
@@ -1113,38 +1090,6 @@ public struct AssistantMacProvidersSheet: View {
             .foregroundStyle(.tertiary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-    }
-
-    private func embeddedModelRow(
-        info: AIModelDisplayInfo,
-        existing: AIProviderConfig?
-    ) -> some View {
-        let isSelected = model.caseInsensitiveCompare(info.id) == .orderedSame
-        let isHovered = hoveredModelID == info.id
-        return Button {
-            model = info.id
-        } label: {
-            AIModelRowContent(
-                info: info,
-                showsVendorAvatar: showsBrandIcons,
-                isSelected: isSelected,
-                isHovered: isHovered
-            ) {
-                toggleDraftPin(info.id, existing: existing)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(
-                isSelected
-                    ? theme.accentFill
-                    : (isHovered ? Color.primary.opacity(0.055) : Color.clear),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredModelID = hovering ? info.id : (hoveredModelID == info.id ? nil : hoveredModelID)
-        }
     }
 
     // MARK: - Preferences Detail
@@ -1466,7 +1411,20 @@ public struct AssistantMacProvidersSheet: View {
         }
     }
 
+    private func cancelEditorTasks() {
+        apiKeyTask?.cancel()
+        apiKeyTask = nil
+        connectionTestTask?.cancel()
+        connectionTestTask = nil
+        fetchModelsTask?.cancel()
+        fetchModelsTask = nil
+        isTesting = false
+        isFetchingModels = false
+    }
+
     private func beginConfiguringNew(_ next: AIProviderKind) {
+        cancelEditorTasks()
+        loadedProviderID = nil
         let oldKind = kind
         kind = next
         if name.isEmpty || name == oldKind.displayName {
@@ -1476,6 +1434,8 @@ public struct AssistantMacProvidersSheet: View {
         appendV1Suffix = next.defaultAppendV1Suffix
         wireFormatOverride = nil
         model = next.defaultModel
+        apiKey = ""
+        showAPIKey = false
         customUserAgent = ""
         customIcon = nil
         headerRows = []
@@ -1504,6 +1464,8 @@ public struct AssistantMacProvidersSheet: View {
     }
 
     private func loadForEditing(_ provider: AIProviderConfig) {
+        cancelEditorTasks()
+        loadedProviderID = provider.id
         kind = provider.kind
         name = provider.name
         baseURL = provider.baseURL
@@ -1536,9 +1498,9 @@ public struct AssistantMacProvidersSheet: View {
         resetModelFilters()
 
         let targetID = provider.id
-        Task { @MainActor in
+        apiKeyTask = Task { @MainActor in
             let fetched = await store.apiKeyAsync(for: targetID)
-            guard editingProviderID == targetID, apiKey.isEmpty else { return }
+            guard !Task.isCancelled, editingProviderID == targetID, apiKey.isEmpty else { return }
             apiKey = fetched ?? ""
         }
     }
@@ -1590,19 +1552,22 @@ public struct AssistantMacProvidersSheet: View {
     }
 
     private func runConnectionTest() {
+        connectionTestTask?.cancel()
         isTesting = true
         testResult = nil
         fetchMessage = nil
         fetchError = nil
         let cfg = draftConfig
+        let targetSelection = selection
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
+        connectionTestTask = Task {
             let result = await store.testConnection(for: cfg, apiKeyOverride: keyOverride)
+            guard !Task.isCancelled, selection == targetSelection else { return }
             testResult = result
             AssistantHaptics.play(result.succeeded ? .success : .error, strength: assistant.hapticStrength)
             if !result.discoveredModels.isEmpty {
                 discoveredModels = result.discoveredModels
-                if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                if model.allSatisfy(\.isWhitespace),
                    let first = result.discoveredModels.first
                 {
                     model = first
@@ -1613,27 +1578,124 @@ public struct AssistantMacProvidersSheet: View {
     }
 
     private func fetchModels() {
+        fetchModelsTask?.cancel()
         isFetchingModels = true
         fetchError = nil
         fetchMessage = nil
         let cfg = draftConfig
+        let targetSelection = selection
         let keyOverride = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
+        fetchModelsTask = Task {
             do {
                 let models = try await store.fetchModels(for: cfg, apiKeyOverride: keyOverride)
+                guard !Task.isCancelled, selection == targetSelection else { return }
                 if !models.isEmpty {
                     discoveredModels = models
                     fetchMessage = String(localized: "Fetched \(models.count) models", bundle: .module)
-                    if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if model.allSatisfy(\.isWhitespace) {
                         model = models[0]
                     }
                 } else {
                     fetchMessage = String(localized: "Provider returned no models", bundle: .module)
                 }
             } catch {
+                guard !Task.isCancelled, selection == targetSelection else { return }
                 fetchError = error.localizedDescription
             }
-            isFetchingModels = false
+            if selection == targetSelection {
+                isFetchingModels = false
+            }
+        }
+    }
+}
+
+private struct MacProviderPresetTile: View {
+    let item: AIProviderKind
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                AIProviderBadgeView(kind: item, badgeSize: .compact)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(item.displayName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(item.shortDescription)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if !item.requiresAPIKey {
+                    Text(String(localized: "No API Key", bundle: .module))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovered ? Color.secondary : Color.secondary.opacity(0.45))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(
+                isHovered
+                    ? Color.primary.opacity(0.08)
+                    : Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.08), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct MacEmbeddedModelRow: View {
+    @Environment(\.assistantTheme) private var theme
+    let info: AIModelDisplayInfo
+    let showsVendorAvatar: Bool
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onTogglePin: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            AIModelRowContent(
+                info: info,
+                showsVendorAvatar: showsVendorAvatar,
+                isSelected: isSelected,
+                isHovered: isHovered,
+                onTogglePin: onTogglePin
+            )
+            .equatable()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(
+                isSelected
+                    ? theme.accentFill
+                    : (isHovered ? Color.primary.opacity(0.055) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

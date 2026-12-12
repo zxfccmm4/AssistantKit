@@ -23,13 +23,12 @@ public struct AssistantMacProviderModelPopover: View {
     let onOpenProvidersSheet: () -> Void
 
     @State private var inspectedProviderID: String?
-    @State private var hoveredProviderID: String?
-    @State private var hoveredModelKey: String?
     @State private var modelSearch = ""
     @State private var modelFilter: AIModelFilter = .all
     @State private var selectedVendorKey: String?
     @State private var isRefreshing = false
     @State private var refreshStatus: String?
+    @State private var refreshTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
 
     public init(
@@ -81,17 +80,33 @@ public struct AssistantMacProviderModelPopover: View {
     }
 
     public var body: some View {
+        let currentInspected = inspectedProvider
+        let currentVendors: [AIModelVendor] = currentInspected.map {
+            AIModelCatalog.vendorGroups(for: $0.mergedModels)
+        } ?? []
+        let showsBrandIcons = currentVendors.filter { $0.brandKind != nil }.count >= 2
+        let searching = isSearchingGlobally
+
         VStack(spacing: 0) {
-            topSearchBar
+            topSearchBar(
+                inspected: currentInspected,
+                currentVendors: currentVendors,
+                showVendorMenu: showsBrandIcons,
+                isSearching: searching
+            )
 
             Divider()
 
-            if isSearchingGlobally {
+            if searching {
                 globalSearchResultsView
                     .frame(height: 316)
             } else {
-                dualPaneContent
-                    .frame(height: 316)
+                dualPaneContent(
+                    inspected: currentInspected,
+                    vendorGroups: currentVendors,
+                    showsBrandIcons: showsBrandIcons
+                )
+                .frame(height: 316)
             }
 
             Divider()
@@ -107,6 +122,10 @@ public struct AssistantMacProviderModelPopover: View {
                 searchFocused = true
             }
         }
+        .onDisappear {
+            refreshTask?.cancel()
+            refreshTask = nil
+        }
         .onChange(of: inspectedProviderID) { _, _ in
             selectedVendorKey = nil
             modelFilter = .all
@@ -116,13 +135,13 @@ public struct AssistantMacProviderModelPopover: View {
 
     // MARK: - Top Search & Filter Bar
 
-    private var topSearchBar: some View {
-        let currentVendors: [AIModelVendor] = inspectedProvider.map {
-            AIModelCatalog.vendorGroups(for: $0.mergedModels)
-        } ?? []
-        let showVendorMenu = currentVendors.filter { $0.brandKind != nil }.count >= 2
-
-        return HStack(spacing: 8) {
+    private func topSearchBar(
+        inspected: AIProviderConfig?,
+        currentVendors: [AIModelVendor],
+        showVendorMenu: Bool,
+        isSearching: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
@@ -151,7 +170,7 @@ public struct AssistantMacProviderModelPopover: View {
             .padding(.vertical, 6)
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            if !isSearchingGlobally, inspectedProvider != nil {
+            if !isSearching, inspected != nil {
                 Menu {
                     Section(String(localized: "Filter", bundle: .module)) {
                         ForEach(AIModelFilter.allCases) { filter in
@@ -220,20 +239,30 @@ public struct AssistantMacProviderModelPopover: View {
 
     // MARK: - Dual Pane View
 
-    private var dualPaneContent: some View {
+    private func dualPaneContent(
+        inspected: AIProviderConfig?,
+        vendorGroups: [AIModelVendor],
+        showsBrandIcons: Bool
+    ) -> some View {
         HStack(spacing: 0) {
-            leftProviderRail
+            leftProviderRail(inspectedID: inspected?.id)
                 .frame(width: 224)
 
             Divider()
 
-            rightModelPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            rightModelPane(
+                provider: inspected,
+                vendorGroups: vendorGroups,
+                showsBrandIcons: showsBrandIcons
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var leftProviderRail: some View {
-        ScrollView {
+    private func leftProviderRail(inspectedID: String?) -> some View {
+        let enabledProviders = providerStore.enabledProviders
+        let selection = effectiveSelection
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if appleReady || pccReady {
                     VStack(alignment: .leading, spacing: 2) {
@@ -244,12 +273,11 @@ public struct AssistantMacProviderModelPopover: View {
                             .padding(.bottom, 2)
 
                         if appleReady {
-                            railProviderRow(
-                                id: "__apple_ondevice",
+                            PopoverRailProviderRow(
                                 title: String(localized: "Apple Intelligence", bundle: .module),
                                 source: .appleIntelligence,
                                 count: nil,
-                                isActive: effectiveSelection == .appleIntelligence,
+                                isActive: selection == .appleIntelligence,
                                 isInspecting: false
                             ) {
                                 assistant.setActiveConversationProvider(.appleIntelligence)
@@ -257,12 +285,11 @@ public struct AssistantMacProviderModelPopover: View {
                             }
                         }
                         if pccReady {
-                            railProviderRow(
-                                id: "__apple_pcc",
+                            PopoverRailProviderRow(
                                 title: String(localized: "Apple Intelligence (PCC)", bundle: .module),
                                 source: .appleIntelligence,
                                 count: nil,
-                                isActive: effectiveSelection == .applePrivateCloudCompute,
+                                isActive: selection == .applePrivateCloudCompute,
                                 isInspecting: false
                             ) {
                                 assistant.setActiveConversationProvider(.applePrivateCloudCompute)
@@ -279,23 +306,20 @@ public struct AssistantMacProviderModelPopover: View {
                         .padding(.horizontal, 8)
                         .padding(.bottom, 2)
 
-                    if providerStore.enabledProviders.isEmpty {
+                    if enabledProviders.isEmpty {
                         Text(String(localized: "No remote providers configured yet.", bundle: .module))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                     } else {
-                        ForEach(providerStore.enabledProviders) { provider in
-                            let isActive = effectiveSelection == .custom(providerId: provider.id)
-                            let isInspecting = inspectedProvider?.id == provider.id
-                            railProviderRow(
-                                id: provider.id,
+                        ForEach(enabledProviders) { provider in
+                            PopoverRailProviderRow(
                                 title: provider.name,
                                 source: .from(provider: provider),
                                 count: provider.mergedModels.count,
-                                isActive: isActive,
-                                isInspecting: isInspecting
+                                isActive: selection == .custom(providerId: provider.id),
+                                isInspecting: inspectedID == provider.id
                             ) {
                                 inspectedProviderID = provider.id
                             }
@@ -308,61 +332,13 @@ public struct AssistantMacProviderModelPopover: View {
         .background(Color.primary.opacity(0.02))
     }
 
-    private func railProviderRow(
-        id: String,
-        title: String,
-        source: AIProviderIconSource,
-        count: Int?,
-        isActive: Bool,
-        isInspecting: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isHovered = hoveredProviderID == id
-        return Button(action: action) {
-            HStack(spacing: 8) {
-                AIProviderBadgeView(source: source, size: 20)
-
-                Text(title)
-                    .font(.system(size: 12.5, weight: isInspecting ? .semibold : .regular))
-                    .foregroundStyle(isInspecting ? theme.accentColor : .primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
-
-                if isActive {
-                    Circle()
-                        .fill(AssistantTheme.successColor)
-                        .frame(width: 6, height: 6)
-                        .help(String(localized: "Active", bundle: .module))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                isInspecting
-                    ? theme.accentFill
-                    : (isHovered ? Color.primary.opacity(0.05) : Color.clear),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredProviderID = hovering ? id : (hoveredProviderID == id ? nil : hoveredProviderID)
-        }
-    }
-
     @ViewBuilder
-    private var rightModelPane: some View {
-        if let provider = inspectedProvider {
-            let vendorGroups = AIModelCatalog.vendorGroups(for: provider.mergedModels)
-            let showsBrandIcons = vendorGroups.filter { $0.brandKind != nil }.count >= 2
+    private func rightModelPane(
+        provider: AIProviderConfig?,
+        vendorGroups: [AIModelVendor],
+        showsBrandIcons: Bool
+    ) -> some View {
+        if let provider {
             let partitioned = AIModelCatalog.partitioned(
                 models: provider.mergedModels,
                 pinnedModels: provider.pinnedModels,
@@ -371,7 +347,8 @@ public struct AssistantMacProviderModelPopover: View {
                 vendorKey: selectedVendorKey,
                 filter: modelFilter
             )
-            let activeModel = effectiveSelection == .custom(providerId: provider.id)
+            let isProviderActive = effectiveSelection == .custom(providerId: provider.id)
+            let activeModel = isProviderActive
                 ? assistant.activeModelLabel(for: conversationID)
                 : provider.model
 
@@ -411,7 +388,8 @@ public struct AssistantMacProviderModelPopover: View {
                     }
 
                     Button {
-                        Task { await refreshModels(for: provider) }
+                        refreshTask?.cancel()
+                        refreshTask = Task { await refreshModels(for: provider) }
                     } label: {
                         if isRefreshing {
                             ProgressView().controlSize(.mini)
@@ -457,7 +435,7 @@ public struct AssistantMacProviderModelPopover: View {
                                         info: info,
                                         provider: provider,
                                         showsVendorAvatar: showsBrandIcons,
-                                        isCurrent: effectiveSelection == .custom(providerId: provider.id) && activeModel == info.id
+                                        isCurrent: isProviderActive && activeModel == info.id
                                     )
                                 }
                             }
@@ -472,7 +450,7 @@ public struct AssistantMacProviderModelPopover: View {
                                         info: info,
                                         provider: provider,
                                         showsVendorAvatar: showsBrandIcons,
-                                        isCurrent: effectiveSelection == .custom(providerId: provider.id) && activeModel == info.id
+                                        isCurrent: isProviderActive && activeModel == info.id
                                     )
                                 }
                             }
@@ -651,26 +629,116 @@ public struct AssistantMacProviderModelPopover: View {
         showsVendorAvatar: Bool,
         isCurrent: Bool
     ) -> some View {
-        let rowKey = "\(provider.id)::\(info.id)"
-        let isHovered = hoveredModelKey == rowKey
-        return Button {
-            AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
-            assistant.setActiveConversationModel(info.id, for: provider.id)
-            dismiss()
-        } label: {
-            AIModelRowContent(
-                info: info,
-                showsVendorAvatar: showsVendorAvatar,
-                isSelected: isCurrent,
-                isHovered: isHovered
-            ) {
+        PopoverSelectableModelRow(
+            info: info,
+            showsVendorAvatar: showsVendorAvatar,
+            isSelected: isCurrent,
+            onSelect: {
+                AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                assistant.setActiveConversationModel(info.id, for: provider.id)
+                dismiss()
+            },
+            onTogglePin: {
                 AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
                 providerStore.togglePinnedModel(info.id, for: provider.id)
             }
+        )
+    }
+
+    private func refreshModels(for provider: AIProviderConfig) async {
+        let targetID = provider.id
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            let fetched = try await providerStore.fetchModels(for: provider)
+            guard !Task.isCancelled, inspectedProviderID == targetID else { return }
+            refreshStatus = fetched.isEmpty
+                ? String(localized: "Provider returned no models", bundle: .module)
+                : String(localized: "Fetched \(fetched.count) models", bundle: .module)
+        } catch {
+            guard !Task.isCancelled, inspectedProviderID == targetID else { return }
+            refreshStatus = error.localizedDescription
+        }
+    }
+}
+
+private struct PopoverRailProviderRow: View {
+    @Environment(\.assistantTheme) private var theme
+    let title: String
+    let source: AIProviderIconSource
+    let count: Int?
+    let isActive: Bool
+    let isInspecting: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                AIProviderBadgeView(source: source, size: 20)
+
+                Text(title)
+                    .font(.system(size: 12.5, weight: isInspecting ? .semibold : .regular))
+                    .foregroundStyle(isInspecting ? theme.accentColor : .primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+
+                if isActive {
+                    Circle()
+                        .fill(AssistantTheme.successColor)
+                        .frame(width: 6, height: 6)
+                        .help(String(localized: "Active", bundle: .module))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                isInspecting
+                    ? theme.accentFill
+                    : (isHovered ? Color.primary.opacity(0.05) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct PopoverSelectableModelRow: View {
+    @Environment(\.assistantTheme) private var theme
+    let info: AIModelDisplayInfo
+    let showsVendorAvatar: Bool
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onTogglePin: (() -> Void)?
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            AIModelRowContent(
+                info: info,
+                showsVendorAvatar: showsVendorAvatar,
+                isSelected: isSelected,
+                isHovered: isHovered,
+                onTogglePin: onTogglePin
+            )
+            .equatable()
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
             .background(
-                isCurrent
+                isSelected
                     ? theme.accentFill
                     : (isHovered ? Color.primary.opacity(0.055) : Color.clear),
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -678,20 +746,7 @@ public struct AssistantMacProviderModelPopover: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            hoveredModelKey = hovering ? rowKey : (hoveredModelKey == rowKey ? nil : hoveredModelKey)
-        }
-    }
-
-    private func refreshModels(for provider: AIProviderConfig) async {
-        isRefreshing = true
-        defer { isRefreshing = false }
-        do {
-            let fetched = try await providerStore.fetchModels(for: provider)
-            refreshStatus = fetched.isEmpty
-                ? String(localized: "Provider returned no models", bundle: .module)
-                : String(localized: "Fetched \(fetched.count) models", bundle: .module)
-        } catch {
-            refreshStatus = error.localizedDescription
+            isHovered = hovering
         }
     }
 }
@@ -740,16 +795,25 @@ public struct AssistantMacContextUsagePopover: View {
     }
 
     public var body: some View {
+        let currentUsage = assistant.cachedContextUsage(for: conversationID)
+        let currentRatio: Double = currentUsage.budget > 0
+            ? min(1.0, max(0.0, Double(currentUsage.usedTokens) / Double(currentUsage.budget)))
+            : 0
+        let currentTint: Color = currentRatio >= 0.90
+            ? AssistantTheme.dangerColor
+            : (currentRatio >= 0.75 ? AssistantTheme.warningColor : theme.accentColor)
+        let currentSession = assistant.session(for: conversationID)
+
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
                         .stroke(Color.primary.opacity(0.10), lineWidth: 3.5)
                     Circle()
-                        .trim(from: 0, to: max(0.02, ratio))
-                        .stroke(tint, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                        .trim(from: 0, to: max(0.02, currentRatio))
+                        .stroke(currentTint, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text("\(Int((ratio * 100).rounded()))%")
+                    Text("\(Int((currentRatio * 100).rounded()))%")
                         .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                         .foregroundStyle(.primary)
                 }
@@ -759,7 +823,7 @@ public struct AssistantMacContextUsagePopover: View {
                     HStack(spacing: 6) {
                         Text(String(localized: "Context Window", bundle: .module))
                             .font(.system(size: 13, weight: .semibold))
-                        if usage.isCompacted {
+                        if currentUsage.isCompacted {
                             Text(String(localized: "Compacted", bundle: .module))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(theme.accentColor)
@@ -768,10 +832,10 @@ public struct AssistantMacContextUsagePopover: View {
                                 .background(theme.accentFill, in: Capsule())
                         }
                     }
-                    Text(String(localized: "Estimated \(Self.formatCompactTokens(usage.usedTokens)) tokens of \(Self.formatCompactTokens(usage.budget)) budget", bundle: .module))
+                    Text(String(localized: "Estimated \(Self.formatCompactTokens(currentUsage.usedTokens)) tokens of \(Self.formatCompactTokens(currentUsage.budget)) budget", bundle: .module))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    if let lastUsage = session.lastTokenUsage {
+                    if let lastUsage = currentSession.lastTokenUsage {
                         let summary = lastUsage.compactSummaryText
                         if !summary.isEmpty {
                             Text(String(localized: "Last turn: \(summary)", bundle: .module))
@@ -819,13 +883,13 @@ public struct AssistantMacContextUsagePopover: View {
             HStack(spacing: 8) {
                 Button {
                     dismiss()
-                    session.compactContextNow()
+                    currentSession.compactContextNow()
                 } label: {
                     Label(String(localized: "Compact In-Place", bundle: .module), systemImage: "arrow.down.right.and.arrow.up.left")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(session.isStreaming || session.isCompactingContext || session.messages.count < 10)
+                .disabled(currentSession.isStreaming || currentSession.isCompactingContext || currentSession.messages.count < 10)
 
                 Spacer()
 
@@ -837,7 +901,7 @@ public struct AssistantMacContextUsagePopover: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(session.isStreaming || session.messages.isEmpty)
+                .disabled(currentSession.isStreaming || currentSession.messages.isEmpty)
             }
         }
         .padding(14)
@@ -860,7 +924,6 @@ public struct AssistantMacModelPresetsPopover: View {
     public let onSelect: () -> Void
 
     @State private var search = ""
-    @State private var hoveredModelID: String?
 
     public init(
         models: [String],
@@ -916,31 +979,16 @@ public struct AssistantMacModelPresetsPopover: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(items) { info in
-                        let isCurrent = selectedModel == info.id
-                        let isHovered = hoveredModelID == info.id
-                        Button {
-                            selectedModel = info.id
-                            onSelect()
-                        } label: {
-                            AIModelRowContent(
-                                info: info,
-                                showsVendorAvatar: showsBrandIcons,
-                                isSelected: isCurrent,
-                                isHovered: isHovered
-                            )
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 5)
-                            .background(
-                                isCurrent
-                                    ? theme.accentFill
-                                    : (isHovered ? Color.primary.opacity(0.055) : Color.clear),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { hovering in
-                            hoveredModelID = hovering ? info.id : (hoveredModelID == info.id ? nil : hoveredModelID)
-                        }
+                        PopoverSelectableModelRow(
+                            info: info,
+                            showsVendorAvatar: showsBrandIcons,
+                            isSelected: selectedModel == info.id,
+                            onSelect: {
+                                selectedModel = info.id
+                                onSelect()
+                            },
+                            onTogglePin: nil
+                        )
                     }
                 }
             }

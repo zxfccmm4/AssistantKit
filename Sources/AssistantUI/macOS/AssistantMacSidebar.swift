@@ -30,7 +30,6 @@ public struct AssistantMacSidebar: View {
 
     @State private var searchQuery = ""
     @State private var matchingIDs: Set<UUID>?
-    @State private var searchTask: Task<Void, Never>?
     @State private var pinnedOnly = false
     @State private var renameTarget: AssistantConversation?
     @State private var renameTitle = ""
@@ -65,41 +64,42 @@ public struct AssistantMacSidebar: View {
         assistant.conversations.contains(where: \.isPinned)
     }
 
-    private var visibleConversations: [AssistantConversation] {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        var list: [AssistantConversation]
-        if !query.isEmpty, let matchingIDs {
-            list = assistant.conversations.filter { matchingIDs.contains($0.id) }
-        } else {
-            list = assistant.conversations
+    private func computeVisibleSections() -> (hasPinned: Bool, sections: [AssistantHistorySection]) {
+        let all = assistant.conversations
+        var hasPinned = false
+        let filterBySearch = !searchQuery.allSatisfy(\.isWhitespace) && matchingIDs != nil
+        var visible: [AssistantConversation] = []
+        visible.reserveCapacity(all.count)
+        for conv in all {
+            if conv.isPinned { hasPinned = true }
+            if filterBySearch, let matchingIDs, !matchingIDs.contains(conv.id) { continue }
+            if pinnedOnly && !conv.isPinned { continue }
+            visible.append(conv)
         }
-        if pinnedOnly {
-            list = list.filter(\.isPinned)
-        }
-        return list
-    }
-
-    private var sections: [AssistantHistorySection] {
-        AssistantHistoryGrouping.sections(for: visibleConversations)
+        return (hasPinned, AssistantHistoryGrouping.sections(for: visible))
     }
 
     public var body: some View {
+        let state = computeVisibleSections()
+        let hasPinned = state.hasPinned
+        let currentSections = state.sections
+
         VStack(spacing: 0) {
             sidebarHeader
-            searchBar
+            searchBar(hasPinned: hasPinned)
 
-            if hasPinnedConversations {
+            if hasPinned {
                 filterBar
             }
 
             AssistantHairline()
 
-            if visibleConversations.isEmpty {
+            if currentSections.isEmpty {
                 emptyListState
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(sections) { section in
+                        ForEach(currentSections) { section in
                             VStack(alignment: .leading, spacing: 3) {
                                 AssistantCapsLabel(section.title, color: .secondary.opacity(0.75))
                                     .padding(.horizontal, 10)
@@ -149,11 +149,20 @@ public struct AssistantMacSidebar: View {
             }
         }
         .assistantCardChrome(radius: 18)
-        .onChange(of: searchQuery) { _, next in
-            scheduleSearch(query: next)
+        .task(id: searchQuery) {
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                matchingIDs = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            let matches = await assistant.searchConversationIDs(query: trimmed)
+            guard !Task.isCancelled else { return }
+            matchingIDs = matches
         }
-        .onChange(of: hasPinnedConversations) { _, hasPinned in
-            if !hasPinned { pinnedOnly = false }
+        .onChange(of: hasPinned) { _, nextPinned in
+            if !nextPinned { pinnedOnly = false }
         }
         .sheet(item: $renameTarget) { conv in
             renameSheet(conv)
@@ -164,7 +173,7 @@ public struct AssistantMacSidebar: View {
             titleVisibility: .visible
         ) {
             Button(String(localized: "Erase All", bundle: .module), role: .destructive) {
-                let ids = sections.flatMap { $0.items.map(\.id) }
+                let ids = currentSections.flatMap { $0.items.map(\.id) }
                 disintegration.disintegrateMultiple(
                     ids: ids,
                     reduceMotion: reduceMotion,
@@ -209,7 +218,7 @@ public struct AssistantMacSidebar: View {
         .padding(.bottom, 8)
     }
 
-    private var searchBar: some View {
+    private func searchBar(hasPinned: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
@@ -245,7 +254,7 @@ public struct AssistantMacSidebar: View {
                 .strokeBorder(theme.borderColor, lineWidth: 0.5)
         )
         .padding(.horizontal, 10)
-        .padding(.bottom, hasPinnedConversations ? 8 : 10)
+        .padding(.bottom, hasPinned ? 8 : 10)
     }
 
     private var filterBar: some View {
@@ -385,7 +394,11 @@ public struct AssistantMacSidebar: View {
         }
 
         Button {
-            AssistantPasteboard.copy(assistant.exportMarkdown(for: conv.id))
+            let targetID = conv.id
+            Task { @MainActor in
+                let md = await assistant.exportMarkdownAsync(for: targetID)
+                AssistantPasteboard.copy(md)
+            }
         } label: {
             Label(String(localized: "Copy as Markdown", bundle: .module), systemImage: "doc.on.doc")
         }
@@ -430,25 +443,29 @@ public struct AssistantMacSidebar: View {
     }
 
     private func exportMarkdownFile(_ conv: AssistantConversation) {
-        let md = assistant.exportMarkdown(for: conv.id)
-        let panel = NSSavePanel()
-        let safeTitle = conv.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).md"
-        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-        panel.canCreateDirectories = true
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task.detached(priority: .utility) {
-                try? md.write(to: url, atomically: true, encoding: .utf8)
+        let convID = conv.id
+        let title = conv.title
+        Task { @MainActor in
+            let md = await assistant.exportMarkdownAsync(for: convID)
+            let panel = NSSavePanel()
+            let safeTitle = title
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Conversation" : safeTitle).md"
+            panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+            panel.canCreateDirectories = true
+            let finish: (NSApplication.ModalResponse) -> Void = { response in
+                guard response == .OK, let url = panel.url else { return }
+                Task.detached(priority: .utility) {
+                    try? md.write(to: url, atomically: true, encoding: .utf8)
+                }
             }
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            panel.beginSheetModal(for: window, completionHandler: finish)
-        } else {
-            panel.begin(completionHandler: finish)
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
+            }
         }
     }
 
@@ -461,28 +478,13 @@ public struct AssistantMacSidebar: View {
             assistant.deleteConversation(id)
         }
     }
-
-    private func scheduleSearch(query: String) {
-        searchTask?.cancel()
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            matchingIDs = nil
-            return
-        }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            let matches = await assistant.searchConversationIDs(query: trimmed)
-            if !Task.isCancelled {
-                matchingIDs = matches
-            }
-        }
-    }
 }
 
 // MARK: - Conversation Row
 
 private struct AssistantMacConversationRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.assistantTheme) private var theme
 
     let conversation: AssistantConversation
@@ -555,17 +557,15 @@ private struct AssistantMacConversationRow: View {
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.orange)
                         } else if isRunning {
+                            let shouldPulse = !reduceMotion && scenePhase == .active
                             Circle()
                                 .fill(theme.accentColor)
                                 .frame(width: 6.5, height: 6.5)
-                                .scaleEffect(runningPulse ? 1.3 : 0.78)
-                                .opacity(runningPulse ? 1 : 0.45)
-                                .onAppear {
-                                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                                        runningPulse = true
-                                    }
-                                }
+                                .scaleEffect(shouldPulse && runningPulse ? 1.3 : 0.78)
+                                .opacity(shouldPulse && runningPulse ? 1 : 0.45)
+                                .onAppear { syncRunningPulse(active: shouldPulse) }
                                 .onDisappear { runningPulse = false }
+                                .onChange(of: shouldPulse) { _, active in syncRunningPulse(active: active) }
                         } else if !isHovered {
                             Text(relativeTime)
                                 .font(.system(size: 10, weight: .medium))
@@ -644,9 +644,38 @@ private struct AssistantMacConversationRow: View {
         .buttonStyle(.plain)
         .help(help)
     }
+
+    private func syncRunningPulse(active: Bool) {
+        if active {
+            guard !runningPulse else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                runningPulse = true
+            }
+        } else if runningPulse {
+            withAnimation(.default) {
+                runningPulse = false
+            }
+        }
+    }
 }
 
 // MARK: - Subtle Hover Resize Handle
+
+private struct SidebarResizeCursorOverlay: NSViewRepresentable {
+    final class CursorView: NSView {
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+    }
+
+    func makeNSView(context: Context) -> CursorView {
+        CursorView()
+    }
+
+    func updateNSView(_ nsView: CursorView, context: Context) {
+        nsView.window?.invalidateCursorRects(for: nsView)
+    }
+}
 
 public struct AssistantSidebarResizeHandle: View {
     @Environment(\.assistantTheme) private var theme
@@ -658,7 +687,6 @@ public struct AssistantSidebarResizeHandle: View {
 
     @State private var isHovered = false
     @State private var isDragging = false
-    @State private var cursorPushed = false
     @State private var startWidth: CGFloat?
 
     public init(
@@ -688,20 +716,9 @@ public struct AssistantSidebarResizeHandle: View {
         self.defaultWidth = defaultWidth
     }
 
-    private func syncCursor() {
-        let shouldShow = isHovered || isDragging
-        if shouldShow && !cursorPushed {
-            NSCursor.resizeLeftRight.push()
-            cursorPushed = true
-        } else if !shouldShow && cursorPushed {
-            NSCursor.pop()
-            cursorPushed = false
-        }
-    }
-
     public var body: some View {
         ZStack {
-            Color.clear
+            SidebarResizeCursorOverlay()
             Capsule()
                 .fill(isDragging ? theme.accentColor : (isHovered ? Color.primary.opacity(0.28) : Color.clear))
                 .frame(width: isDragging || isHovered ? 3 : 2, height: isDragging || isHovered ? 44 : 24)
@@ -711,12 +728,10 @@ public struct AssistantSidebarResizeHandle: View {
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
-            syncCursor()
         }
         .onDisappear {
             isHovered = false
             isDragging = false
-            syncCursor()
         }
         .onTapGesture(count: 2) {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -729,7 +744,7 @@ public struct AssistantSidebarResizeHandle: View {
                     if startWidth == nil {
                         startWidth = width
                         isDragging = true
-                        syncCursor()
+                        NSCursor.resizeLeftRight.set()
                     }
                     let proposed = (startWidth ?? width) + value.translation.width
                     width = min(maxWidth, max(minWidth, proposed))
@@ -737,7 +752,7 @@ public struct AssistantSidebarResizeHandle: View {
                 .onEnded { _ in
                     startWidth = nil
                     isDragging = false
-                    syncCursor()
+                    NSCursor.arrow.set()
                 }
         )
         .help(String(localized: "Drag to resize · Double-click to reset", bundle: .module))

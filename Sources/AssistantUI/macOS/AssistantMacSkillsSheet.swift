@@ -28,6 +28,7 @@ public struct AssistantMacSkillsSheet: View {
     @State private var importURL = ""
     @State private var isImportingURL = false
     @State private var importStatus: String?
+    @State private var importTask: Task<Void, Never>?
 
     public init(assistant: AssistantManager) {
         self.assistant = assistant
@@ -47,6 +48,15 @@ public struct AssistantMacSkillsSheet: View {
     }
 
     public var body: some View {
+        let visibleSkills = filteredSkills
+        let categoryCounts: [String: Int] = {
+            var counts: [String: Int] = [:]
+            for skill in store.skills {
+                counts[skill.category, default: 0] += 1
+            }
+            return counts
+        }()
+
         VStack(spacing: 0) {
             // Sheet title bar
             HStack {
@@ -156,7 +166,7 @@ public struct AssistantMacSkillsSheet: View {
                             }
 
                             ForEach(store.categories) { cat in
-                                let count = store.skills.filter { $0.category == cat.id }.count
+                                let count = categoryCounts[cat.id] ?? 0
                                 if count > 0 {
                                     categoryChip(
                                         title: "\(cat.displayName) (\(count))",
@@ -176,7 +186,7 @@ public struct AssistantMacSkillsSheet: View {
 
             AssistantHairline()
 
-            if filteredSkills.isEmpty {
+            if visibleSkills.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "wand.and.stars")
                         .font(.largeTitle)
@@ -188,7 +198,7 @@ public struct AssistantMacSkillsSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(filteredSkills) { skill in
+                        ForEach(visibleSkills) { skill in
                             skillCard(skill)
                         }
                     }
@@ -221,6 +231,10 @@ public struct AssistantMacSkillsSheet: View {
                 assistant.activeSession.send(skill.effectiveRunPrompt)
                 dismiss()
             }
+        }
+        .onDisappear {
+            importTask?.cancel()
+            importTask = nil
         }
     }
 
@@ -353,15 +367,19 @@ public struct AssistantMacSkillsSheet: View {
         panel.allowsMultipleSelection = false
         let handleSelection: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in
+            importTask?.cancel()
+            importTask = Task { @MainActor in
                 do {
                     let text = try await Task.detached(priority: .userInitiated) {
                         try String(contentsOf: url, encoding: .utf8)
                     }.value
+                    guard !Task.isCancelled else { return }
                     let skill = store.importFromMarkdown(text, sourceURL: url.lastPathComponent)
                     importStatus = String(localized: "Imported skill \"\(skill.name)\".", bundle: .module)
                 } catch {
-                    importStatus = error.localizedDescription
+                    if !Task.isCancelled {
+                        importStatus = error.localizedDescription
+                    }
                 }
             }
         }
@@ -375,15 +393,19 @@ public struct AssistantMacSkillsSheet: View {
     private func importFromURL() {
         let raw = importURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
+        importTask?.cancel()
         isImportingURL = true
         importStatus = nil
-        Task {
+        importTask = Task {
             do {
                 let skill = try await store.importFromURL(raw)
+                guard !Task.isCancelled else { return }
                 importURL = ""
                 importStatus = String(localized: "Imported skill \"\(skill.name)\".", bundle: .module)
             } catch {
-                importStatus = error.localizedDescription
+                if !Task.isCancelled {
+                    importStatus = error.localizedDescription
+                }
             }
             isImportingURL = false
         }

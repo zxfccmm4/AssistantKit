@@ -36,7 +36,7 @@ public extension AIModelFilter {
 
 /// Understated SF Symbol indicators for differentiating model capabilities
 /// (vision & reasoning) without loud colored boxes or badge clutter.
-public struct AIModelCapabilityGlyphs: View {
+public struct AIModelCapabilityGlyphs: View, Equatable {
     public let capabilities: AssistantModelCapabilities
 
     public init(capabilities: AssistantModelCapabilities) {
@@ -88,7 +88,7 @@ public struct AIModelCapabilityGlyphs: View {
 }
 
 /// Compact brand icon shown only for known multi-vendor model brands (avoids generic placeholder icon spam).
-public struct AIModelVendorAvatar: View {
+public struct AIModelVendorAvatar: View, Equatable {
     public let vendor: AIModelVendor
     public var size: CGFloat
 
@@ -111,7 +111,7 @@ public struct AIModelVendorAvatar: View {
 }
 
 /// Native list-row content for a single AI model entry across macOS and iOS.
-public struct AIModelRowContent: View {
+public struct AIModelRowContent: View, Equatable {
     @Environment(\.assistantTheme) private var theme
 
     public let info: AIModelDisplayInfo
@@ -120,6 +120,7 @@ public struct AIModelRowContent: View {
     public let isSelected: Bool
     public let isHovered: Bool
     public let onTogglePin: (() -> Void)?
+    private let hasTogglePin: Bool
 
     public init(
         info: AIModelDisplayInfo,
@@ -135,6 +136,16 @@ public struct AIModelRowContent: View {
         self.isSelected = isSelected
         self.isHovered = isHovered
         self.onTogglePin = onTogglePin
+        self.hasTogglePin = onTogglePin != nil
+    }
+
+    public nonisolated static func == (lhs: AIModelRowContent, rhs: AIModelRowContent) -> Bool {
+        lhs.info == rhs.info
+            && lhs.subtitle == rhs.subtitle
+            && lhs.showsVendorAvatar == rhs.showsVendorAvatar
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isHovered == rhs.isHovered
+            && lhs.hasTogglePin == rhs.hasTogglePin
     }
 
     private var effectiveSubtitle: String? {
@@ -186,10 +197,6 @@ public struct AIModelRowContent: View {
             if let onTogglePin {
                 #if os(macOS)
                 let showStar = info.isPinned || isHovered
-                #else
-                let showStar = info.isPinned
-                #endif
-
                 Button {
                     onTogglePin()
                 } label: {
@@ -201,6 +208,7 @@ public struct AIModelRowContent: View {
                         .opacity(showStar ? 1 : 0)
                 }
                 .buttonStyle(.plain)
+                .allowsHitTesting(showStar)
                 .help(
                     info.isPinned
                         ? String(localized: "Unpin Model", bundle: .module)
@@ -211,6 +219,21 @@ public struct AIModelRowContent: View {
                         ? String(localized: "Unpin Model", bundle: .module)
                         : String(localized: "Pin Model", bundle: .module)
                 )
+                #else
+                if info.isPinned {
+                    Button {
+                        onTogglePin()
+                    } label: {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.orange)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Unpin Model", bundle: .module))
+                }
+                #endif
             }
 
             #if os(iOS)

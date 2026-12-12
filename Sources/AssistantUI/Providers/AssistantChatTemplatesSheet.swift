@@ -188,8 +188,7 @@ public struct AssistantChatTemplateEditorSheet: View {
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !name.allSatisfy(\.isWhitespace) && !systemPrompt.allSatisfy(\.isWhitespace)
     }
 
     public var body: some View {

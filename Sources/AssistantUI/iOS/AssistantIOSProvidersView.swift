@@ -350,16 +350,12 @@ public struct AssistantIOSProvidersView: View {
                                 Text(provider.name)
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(provider.isEnabled ? .primary : .secondary)
-                                let shortModel = AIModelDisplayInfo(
-                                    modelID: provider.model,
-                                    providerKind: provider.kind,
-                                    isRecommended: false,
-                                    isPinned: false
-                                ).shortName
+                                let shortModel = AIModelDisplayInfo.shortName(for: provider.model)
+                                let modelCount = provider.mergedModels.count
                                 Text([
                                     shortModel,
-                                    provider.mergedModels.count > 1
-                                        ? String(localized: "\(provider.mergedModels.count) models", bundle: .module)
+                                    modelCount > 1
+                                        ? String(localized: "\(modelCount) models", bundle: .module)
                                         : host,
                                 ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption.monospacedDigit())
@@ -689,17 +685,20 @@ public struct AssistantIOSProviderPresetPickerSheet: View {
     }
 
     public var body: some View {
-        let categories = AIProviderKind.Category.allCases.filter { !filteredKinds(in: $0).isEmpty }
+        let categorized: [(category: AIProviderKind.Category, kinds: [AIProviderKind])] = AIProviderKind.Category.allCases.compactMap { category in
+            let items = filteredKinds(in: category)
+            return items.isEmpty ? nil : (category, items)
+        }
 
         NavigationStack {
             List {
-                if categories.isEmpty {
+                if categorized.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                         .listRowBackground(Color.clear)
                 } else {
-                    ForEach(categories) { category in
-                        Section(category.localizedTitle) {
-                            ForEach(filteredKinds(in: category)) { kind in
+                    ForEach(categorized, id: \.category.id) { group in
+                        Section(group.category.localizedTitle) {
+                            ForEach(group.kinds) { kind in
                                 NavigationLink {
                                     AssistantIOSProviderEditorView(
                                         store: store,
@@ -810,7 +809,7 @@ public struct AssistantIOSProviderEditorView: View {
         self._baseURL = State(initialValue: existing?.baseURL ?? resolved.defaultBaseURL)
         self._appendV1Suffix = State(initialValue: existing?.appendV1Suffix ?? resolved.defaultAppendV1Suffix)
         self._wireFormatOverride = State(initialValue: existing?.wireFormatOverride)
-        self._apiKey = State(initialValue: existing.flatMap { store.apiKey(for: $0.id) } ?? "")
+        self._apiKey = State(initialValue: "")
         self._model = State(initialValue: existing?.model ?? resolved.defaultModel)
         self._availableModels = State(initialValue: existing?.mergedModels ?? resolved.recommendedModels)
         self._pinnedModels = State(initialValue: existing?.pinnedModels ?? [])
@@ -839,15 +838,34 @@ public struct AssistantIOSProviderEditorView: View {
         AIProviderIconSource.from(kind: kind, customIcon: customIcon)
     }
 
+    private var resolvedWireFormat: AIWireFormat {
+        wireFormatOverride ?? kind.wireFormat
+    }
+
+    private var resolvedEndpointPreview: String {
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = trimmedBase.isEmpty ? kind.defaultBaseURL : trimmedBase
+        return AIURLBuilder.endpointURL(
+            baseURL: candidate,
+            appendV1: appendV1Suffix,
+            path: resolvedWireFormat.chatEndpointPath
+        )?.absoluteString ?? AIURLBuilder.normalizedBaseURL(candidate, appendV1: appendV1Suffix)
+    }
+
+    private var mergedDraftModels: [String] {
+        let base = availableModels.isEmpty ? kind.recommendedModels : availableModels
+        return AIModelCatalog.deduplicated([model] + pinnedModels + base)
+    }
+
     private var additionalBodyParseResult: Result<[String: AssistantJSONValue], AIProviderBodyFieldsJSONCodec.ParseError> {
         AIProviderBodyFieldsJSONCodec.parse(additionalBodyJSON)
     }
 
     private var canSave: Bool {
         let bodyValid: Bool = if case .success = additionalBodyParseResult { true } else { false }
-        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !name.allSatisfy(\.isWhitespace)
+            && !baseURL.allSatisfy(\.isWhitespace)
+            && !model.allSatisfy(\.isWhitespace)
             && bodyValid
     }
 
@@ -930,14 +948,14 @@ public struct AssistantIOSProviderEditorView: View {
                             Text(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? kind.displayName : name)
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(draftConfig.resolvedWireFormat.displayBadgeText)
+                            Text(resolvedWireFormat.displayBadgeText)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Color.primary.opacity(0.06), in: Capsule())
                         }
-                        Text(draftConfig.resolvedChatEndpointPreview)
+                        Text(resolvedEndpointPreview)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -1073,7 +1091,8 @@ public struct AssistantIOSProviderEditorView: View {
                 }
                 .padding(.vertical, 1)
 
-                let showsBrandIcons = AIModelCatalog.vendorGroups(for: draftConfig.mergedModels)
+                let allMerged = mergedDraftModels
+                let showsBrandIcons = AIModelCatalog.vendorGroups(for: allMerged)
                     .filter { $0.brandKind != nil }.count >= 2
                 ForEach(quickModelPreview) { info in
                     let isSelected = model.caseInsensitiveCompare(info.id) == .orderedSame
@@ -1088,6 +1107,7 @@ public struct AssistantIOSProviderEditorView: View {
                         ) {
                             toggleDraftPin(info.id)
                         }
+                        .equatable()
                     }
                     .buttonStyle(.plain)
                     .swipeActions(edge: .leading) {
@@ -1109,7 +1129,7 @@ public struct AssistantIOSProviderEditorView: View {
                     showModelPicker = true
                 } label: {
                     HStack {
-                        Text(String(localized: "Browse All Models (\(draftConfig.mergedModels.count))", bundle: .module))
+                        Text(String(localized: "Browse All Models (\(allMerged.count))", bundle: .module))
                             .foregroundStyle(theme.accentColor)
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -1180,6 +1200,12 @@ public struct AssistantIOSProviderEditorView: View {
         )
         .navigationBarTitleDisplayMode(.inline)
         .tint(theme.accentColor)
+        .task(id: existing?.id) {
+            guard let id = existing?.id else { return }
+            let fetched = await store.apiKeyAsync(for: id)
+            guard !Task.isCancelled, apiKey.isEmpty else { return }
+            apiKey = fetched ?? ""
+        }
         .toolbar {
             if embedsNavigationStack {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1362,8 +1388,20 @@ public struct AssistantIOSVendorModelPickerSheet: View {
     }
 
     public var body: some View {
-        let showsBrandIcons = vendors.filter { $0.brandKind != nil }.count >= 2
-        let showsVendorFilter = vendors.count >= 2
+        let models = allModels
+        let currentVendors = AIModelCatalog.vendorGroups(for: models)
+        let currentPartitioned = AIModelCatalog.partitioned(
+            models: [selectedModel] + availableModels,
+            pinnedModels: pinnedModels,
+            recommendedModels: recommendedModels,
+            providerKind: providerKind,
+            vendorKey: selectedVendorKey,
+            filter: modelFilter,
+            query: searchText
+        )
+        let query = trimmedQuery
+        let showsBrandIcons = currentVendors.filter { $0.brandKind != nil }.count >= 2
+        let showsVendorFilter = currentVendors.count >= 2
 
         NavigationStack {
             List {
@@ -1387,13 +1425,13 @@ public struct AssistantIOSVendorModelPickerSheet: View {
                     }
                 }
 
-                if !trimmedQuery.isEmpty, !allModels.contains(where: { $0.caseInsensitiveCompare(trimmedQuery) == .orderedSame }) {
+                if !query.isEmpty, !models.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame }) {
                     Section {
                         Button {
-                            selectAndDismiss(trimmedQuery)
+                            selectAndDismiss(query)
                         } label: {
                             Label(
-                                String(localized: "Use custom model \"\(trimmedQuery)\"", bundle: .module),
+                                String(localized: "Use custom model \"\(query)\"", bundle: .module),
                                 systemImage: "plus.circle.fill"
                             )
                             .font(.callout.monospaced())
@@ -1401,31 +1439,31 @@ public struct AssistantIOSVendorModelPickerSheet: View {
                     }
                 }
 
-                if partitioned.isEmpty {
+                if currentPartitioned.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: trimmedQuery)
+                        ContentUnavailableView.search(text: query)
                             .listRowBackground(Color.clear)
                     }
                 } else {
-                    if !partitioned.pinned.isEmpty {
+                    if !currentPartitioned.pinned.isEmpty {
                         Section(String(localized: "Pinned", bundle: .module)) {
-                            ForEach(partitioned.pinned) { info in
+                            ForEach(currentPartitioned.pinned) { info in
                                 modelRow(info, showsVendorAvatar: showsBrandIcons)
                             }
                         }
                     }
 
-                    if !partitioned.others.isEmpty {
+                    if !currentPartitioned.others.isEmpty {
                         Section {
-                            ForEach(partitioned.others) { info in
+                            ForEach(currentPartitioned.others) { info in
                                 modelRow(info, showsVendorAvatar: showsBrandIcons)
                             }
                         } header: {
                             HStack {
-                                Text("\(providerName) · \(partitioned.others.count)")
+                                Text("\(providerName) · \(currentPartitioned.others.count)")
                                 Spacer()
                                 if let key = selectedVendorKey,
-                                   let vendor = vendors.first(where: { $0.key == key })
+                                   let vendor = currentVendors.first(where: { $0.key == key })
                                 {
                                     Button {
                                         selectedVendorKey = nil
@@ -1461,7 +1499,7 @@ public struct AssistantIOSVendorModelPickerSheet: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if showsVendorFilter {
                         Menu {
-                            vendorMenuItems
+                            vendorMenuItems(vendors: currentVendors)
                         } label: {
                             Image(systemName: selectedVendorKey == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         }
@@ -1503,6 +1541,7 @@ public struct AssistantIOSVendorModelPickerSheet: View {
             ) {
                 togglePin(info.id)
             }
+            .equatable()
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .leading) {
@@ -1521,7 +1560,7 @@ public struct AssistantIOSVendorModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private var vendorMenuItems: some View {
+    private func vendorMenuItems(vendors: [AIModelVendor]) -> some View {
         Button {
             selectedVendorKey = nil
         } label: {
@@ -1650,26 +1689,33 @@ public struct AssistantIOSModelPickerSheet: View {
         var id: String { "\(provider.id)::\(info.id)" }
     }
 
-    private var pinnedEntries: [PinnedEntry] {
-        orderedProviders.flatMap { provider in
-            AIModelCatalog.partitioned(
-                models: provider.mergedModels,
-                pinnedModels: provider.pinnedModels,
-                recommendedModels: provider.kind.recommendedModels,
-                providerKind: provider.kind,
-                providerName: provider.name,
-                vendorKey: selectedVendorKey,
-                filter: modelFilter,
-                query: searchText
-            ).pinned.map { PinnedEntry(provider: provider, info: $0) }
-        }
+    private struct ProviderModelGroup {
+        let provider: AIProviderConfig
+        let items: [AIModelDisplayInfo]
+        let showsBrandIcons: Bool
     }
 
-    private var visibleProviderGroups: [(provider: AIProviderConfig, items: [AIModelDisplayInfo])] {
-        guard modelFilter != .pinned else { return [] }
-        return orderedProviders.compactMap { provider in
+    private func buildModelListing(
+        selection: AIActiveSelection
+    ) -> (vendors: [AIModelVendor], pinned: [PinnedEntry], groups: [ProviderModelGroup]) {
+        let enabled = assistant.providerStore.enabledProviders
+        let ordered = enabled.sorted { a, b in
+            let aActive = selection == .custom(providerId: a.id)
+            let bActive = selection == .custom(providerId: b.id)
+            if aActive != bActive { return aActive }
+            return false
+        }
+
+        var allModelIDs: [String] = []
+        var pinnedList: [PinnedEntry] = []
+        var groups: [ProviderModelGroup] = []
+        groups.reserveCapacity(ordered.count)
+
+        for provider in ordered {
+            let merged = provider.mergedModels
+            allModelIDs.append(contentsOf: merged)
             let partitioned = AIModelCatalog.partitioned(
-                models: provider.mergedModels,
+                models: merged,
                 pinnedModels: provider.pinnedModels,
                 recommendedModels: provider.kind.recommendedModels,
                 providerKind: provider.kind,
@@ -1678,17 +1724,31 @@ public struct AssistantIOSModelPickerSheet: View {
                 filter: modelFilter,
                 query: searchText
             )
-            return partitioned.others.isEmpty ? nil : (provider, partitioned.others)
+            for info in partitioned.pinned {
+                pinnedList.append(PinnedEntry(provider: provider, info: info))
+            }
+            if modelFilter != .pinned, !partitioned.others.isEmpty {
+                let showsIcons = AIModelCatalog.vendorGroups(for: merged).filter { $0.brandKind != nil }.count >= 2
+                groups.append(ProviderModelGroup(provider: provider, items: partitioned.others, showsBrandIcons: showsIcons))
+            }
         }
+
+        let allVendors = AIModelCatalog.vendorGroups(for: AIModelCatalog.deduplicated(allModelIDs))
+        return (allVendors, pinnedList, groups)
     }
 
     public var body: some View {
-        let showsVendorMenu = vendors.count >= 2
-        let providerGroups = visibleProviderGroups
+        let currentSelection = activeSelection
+        let listing = buildModelListing(selection: currentSelection)
+        let currentVendors = listing.vendors
+        let currentPinned = listing.pinned
+        let providerGroups = listing.groups
+        let query = trimmedQuery
+        let showsVendorMenu = currentVendors.count >= 2
         let appleAvailable = assistant.providerStore.isAppleIntelligenceReady
             || assistant.providerStore.isPrivateCloudComputeReady
-        let showsAppleSection = appleAvailable && trimmedQuery.isEmpty && selectedVendorKey == nil && modelFilter == .all
-        let hasAnyVisibleModels = !pinnedEntries.isEmpty || !providerGroups.isEmpty || showsAppleSection
+        let showsAppleSection = appleAvailable && query.isEmpty && selectedVendorKey == nil && modelFilter == .all
+        let hasAnyVisibleModels = !currentPinned.isEmpty || !providerGroups.isEmpty || showsAppleSection
 
         NavigationStack {
             List {
@@ -1712,16 +1772,16 @@ public struct AssistantIOSModelPickerSheet: View {
                     }
                 }
 
-                if !trimmedQuery.isEmpty, let provider = activeCustomProvider,
-                   !provider.mergedModels.contains(where: { $0.caseInsensitiveCompare(trimmedQuery) == .orderedSame })
+                if !query.isEmpty, let provider = activeCustomProvider,
+                   !provider.mergedModels.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame })
                 {
                     Section {
                         Button {
-                            assistant.setActiveConversationModel(trimmedQuery, for: provider.id)
+                            assistant.setActiveConversationModel(query, for: provider.id)
                             dismiss()
                         } label: {
                             Label(
-                                String(localized: "Use custom model \"\(trimmedQuery)\"", bundle: .module),
+                                String(localized: "Use custom model \"\(query)\"", bundle: .module),
                                 systemImage: "plus.circle.fill"
                             )
                             .font(.callout.monospaced())
@@ -1730,14 +1790,14 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
 
                 // Cross-provider Pinned Favorites Section
-                if !pinnedEntries.isEmpty {
-                    pinnedModelsSection
+                if !currentPinned.isEmpty {
+                    pinnedModelsSection(entries: currentPinned, selection: currentSelection)
                 }
 
                 if !hasAnyVisibleModels {
                     Section {
-                        if !trimmedQuery.isEmpty {
-                            ContentUnavailableView.search(text: trimmedQuery)
+                        if !query.isEmpty {
+                            ContentUnavailableView.search(text: query)
                                 .listRowBackground(Color.clear)
                         } else {
                             ContentUnavailableView(
@@ -1750,12 +1810,12 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
 
                 if showsAppleSection {
-                    appleIntelligenceSection
+                    appleIntelligenceSection(selection: currentSelection)
                 }
 
                 // Remote Providers (Active expanded, long inactive lists collapsed by default)
                 ForEach(providerGroups, id: \.provider.id) { group in
-                    providerGroupSection(provider: group.provider, items: group.items)
+                    providerGroupSection(group: group, selection: currentSelection, query: query)
                 }
             }
             .listStyle(.insetGrouped)
@@ -1772,7 +1832,7 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if showsVendorMenu {
-                        vendorFilterMenu
+                        vendorFilterMenu(vendors: currentVendors)
                     }
                     Button(String(localized: "Manage", bundle: .module)) {
                         dismiss()
@@ -1792,11 +1852,14 @@ public struct AssistantIOSModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private var pinnedModelsSection: some View {
+    private func pinnedModelsSection(
+        entries: [PinnedEntry],
+        selection currentSelection: ActiveAIProviderSelection
+    ) -> some View {
         Section(String(localized: "Pinned", bundle: .module)) {
-            ForEach(pinnedEntries) { entry in
+            ForEach(entries) { entry in
                 let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: entry.provider.id)?.model ?? entry.provider.model
-                let selected = activeSelection == .custom(providerId: entry.provider.id) && activeModel == entry.info.id
+                let selected = currentSelection == .custom(providerId: entry.provider.id) && activeModel == entry.info.id
                 let subtitle = entry.info.vendorPrefix.map { "\(entry.provider.name) · \($0)" } ?? entry.provider.name
 
                 Button {
@@ -1813,6 +1876,7 @@ public struct AssistantIOSModelPickerSheet: View {
                         AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
                         assistant.providerStore.togglePinnedModel(entry.info.id, for: entry.provider.id)
                     }
+                    .equatable()
                 }
                 .buttonStyle(.plain)
                 .swipeActions(edge: .leading) {
@@ -1832,7 +1896,9 @@ public struct AssistantIOSModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private var appleIntelligenceSection: some View {
+    private func appleIntelligenceSection(
+        selection currentSelection: ActiveAIProviderSelection
+    ) -> some View {
         Section(String(localized: "Apple Intelligence", bundle: .module)) {
             Button {
                 AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
@@ -1844,7 +1910,7 @@ public struct AssistantIOSModelPickerSheet: View {
                     Text(String(localized: "On-Device Model", bundle: .module))
                         .foregroundStyle(assistant.providerStore.isAppleIntelligenceReady ? .primary : .secondary)
                     Spacer()
-                    if activeSelection == .appleIntelligence {
+                    if currentSelection == .appleIntelligence {
                         Image(systemName: "checkmark")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(theme.accentColor)
@@ -1865,7 +1931,7 @@ public struct AssistantIOSModelPickerSheet: View {
                         Text(String(localized: "Private Cloud Compute", bundle: .module))
                             .foregroundStyle(.primary)
                         Spacer()
-                        if activeSelection == .applePrivateCloudCompute {
+                        if currentSelection == .applePrivateCloudCompute {
                             Image(systemName: "checkmark")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(theme.accentColor)
@@ -1878,14 +1944,18 @@ public struct AssistantIOSModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private func providerGroupSection(provider: AIProviderConfig, items: [AIModelDisplayInfo]) -> some View {
-        let isActiveProvider = activeSelection == .custom(providerId: provider.id)
-        let isExpanded = isActiveProvider || !trimmedQuery.isEmpty || expandedProviderIDs.contains(provider.id)
+    private func providerGroupSection(
+        group: ProviderModelGroup,
+        selection currentSelection: ActiveAIProviderSelection,
+        query: String
+    ) -> some View {
+        let provider = group.provider
+        let items = group.items
+        let isActiveProvider = currentSelection == .custom(providerId: provider.id)
+        let isExpanded = isActiveProvider || !query.isEmpty || expandedProviderIDs.contains(provider.id)
         let visibleItems = (!isExpanded && items.count > Self.collapsedModelLimit)
             ? Array(items.prefix(Self.collapsedModelLimit))
             : items
-        let showsBrandIcons = AIModelCatalog.vendorGroups(for: provider.mergedModels)
-            .filter { $0.brandKind != nil }.count >= 2
         let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: provider.id)?.model ?? provider.model
 
         Section {
@@ -1893,7 +1963,7 @@ public struct AssistantIOSModelPickerSheet: View {
                 providerModelRow(
                     info: info,
                     provider: provider,
-                    showsBrandIcons: showsBrandIcons,
+                    showsBrandIcons: group.showsBrandIcons,
                     isSelected: isActiveProvider && activeModel == info.id
                 )
             }
@@ -1962,6 +2032,7 @@ public struct AssistantIOSModelPickerSheet: View {
                 AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
                 assistant.providerStore.togglePinnedModel(info.id, for: provider.id)
             }
+            .equatable()
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .leading) {
@@ -1976,7 +2047,7 @@ public struct AssistantIOSModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private var vendorFilterMenu: some View {
+    private func vendorFilterMenu(vendors currentVendors: [AIModelVendor]) -> some View {
         Menu {
             Button {
                 selectedVendorKey = nil
@@ -1988,7 +2059,7 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
             }
             Divider()
-            ForEach(vendors) { vendor in
+            ForEach(currentVendors) { vendor in
                 Button {
                     selectedVendorKey = vendor.key
                 } label: {
@@ -2041,6 +2112,7 @@ public struct AssistantIOSSkillsView: View {
     @State private var importMarkdown = ""
     @State private var importError: String?
     @State private var isImporting = false
+    @State private var importTask: Task<Void, Never>?
 
     public init(
         assistant: AssistantManager,
@@ -2069,6 +2141,7 @@ public struct AssistantIOSSkillsView: View {
     }
 
     public var body: some View {
+        let visibleSkills = filteredSkills
         List {
             if store.categories.count > 1 {
                 Section {
@@ -2099,7 +2172,7 @@ public struct AssistantIOSSkillsView: View {
             }
 
             Section {
-                ForEach(filteredSkills) { skill in
+                ForEach(visibleSkills) { skill in
                     let category = store.categoryDescriptor(for: skill.category)
                     let isPinned = assistant.pinnedSkillIDs.contains(skill.id)
 
@@ -2184,7 +2257,7 @@ public struct AssistantIOSSkillsView: View {
                     }
                 }
             } header: {
-                Text("\(String(localized: "Skills", bundle: .module)) · \(filteredSkills.count)")
+                Text("\(String(localized: "Skills", bundle: .module)) · \(visibleSkills.count)")
             } footer: {
                 Text(String(localized: "Enabled skills guide the AI assistant with reusable runbooks. Tap any skill to inspect its instructions or run it immediately.", bundle: .module))
             }
@@ -2212,21 +2285,9 @@ public struct AssistantIOSSkillsView: View {
         .sheet(isPresented: $showImportSheet) {
             importSkillSheet
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.plainText, UTType(filenameExtension: "md") ?? .text],
-            allowsMultipleSelection: true
-        ) { result in
-            if case let .success(urls) = result {
-                for url in urls {
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    if let raw = try? String(contentsOf: url, encoding: .utf8) {
-                        store.importFromMarkdown(raw)
-                    }
-                }
-                showImportSheet = false
-            }
+        .onDisappear {
+            importTask?.cancel()
+            importTask = nil
         }
     }
 
@@ -2253,7 +2314,8 @@ public struct AssistantIOSSkillsView: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                     Button {
-                        Task { await performURLImport() }
+                        importTask?.cancel()
+                        importTask = Task { await performURLImport() }
                     } label: {
                         if isImporting {
                             ProgressView().controlSize(.small)
@@ -2261,7 +2323,7 @@ public struct AssistantIOSSkillsView: View {
                             Text(String(localized: "Fetch SKILL.md", bundle: .module))
                         }
                     }
-                    .disabled(isImporting || importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isImporting || importURL.allSatisfy(\.isWhitespace))
 
                     Button {
                         showFileImporter = true
@@ -2279,7 +2341,7 @@ public struct AssistantIOSSkillsView: View {
                         importMarkdown = ""
                         showImportSheet = false
                     }
-                    .disabled(importMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(importMarkdown.allSatisfy(\.isWhitespace))
                 }
 
                 if let importError {
@@ -2297,6 +2359,33 @@ public struct AssistantIOSSkillsView: View {
                     Button(String(localized: "Cancel", bundle: .module)) {
                         showImportSheet = false
                     }
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.plainText, UTType(filenameExtension: "md") ?? .text],
+            allowsMultipleSelection: true
+        ) { result in
+            if case let .success(urls) = result {
+                importTask?.cancel()
+                importTask = Task { @MainActor in
+                    let loadedContents: [String] = await Task.detached(priority: .userInitiated) {
+                        var texts: [String] = []
+                        for url in urls {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            if let raw = try? String(contentsOf: url, encoding: .utf8) {
+                                texts.append(raw)
+                            }
+                        }
+                        return texts
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    for raw in loadedContents {
+                        store.importFromMarkdown(raw)
+                    }
+                    showImportSheet = false
                 }
             }
         }

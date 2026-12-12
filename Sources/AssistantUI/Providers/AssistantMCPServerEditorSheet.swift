@@ -56,12 +56,8 @@ public struct AssistantMCPServerEditorSheet: View {
         self._headerRows = State(initialValue: AIProviderHeaderRow.from(existing?.headers ?? [:]))
     }
 
-    private var trimmedEndpoint: String {
-        endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var isEndpointValid: Bool {
-        guard let url = URL(string: trimmedEndpoint),
+    private static func isEndpointValid(_ trimmed: String) -> Bool {
+        guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               url.host != nil
@@ -69,11 +65,10 @@ public struct AssistantMCPServerEditorSheet: View {
         return true
     }
 
-    private var canSave: Bool {
-        isEndpointValid
-    }
-
     public var body: some View {
+        let trimmedEndpoint = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpointValid = Self.isEndpointValid(trimmedEndpoint)
+
         NavigationStack {
             Form {
                 Section {
@@ -105,7 +100,7 @@ public struct AssistantMCPServerEditorSheet: View {
                 } header: {
                     Text(String(localized: "Connection", bundle: .module))
                 } footer: {
-                    if !trimmedEndpoint.isEmpty && !isEndpointValid {
+                    if !trimmedEndpoint.isEmpty && !endpointValid {
                         Text(String(localized: "Enter a valid http:// or https:// endpoint URL.", bundle: .module))
                             .foregroundStyle(.red)
                     } else {
@@ -162,10 +157,10 @@ public struct AssistantMCPServerEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save", bundle: .module)) {
-                        saveServer()
+                        saveServer(trimmedEndpoint: trimmedEndpoint)
                     }
                     .fontWeight(.semibold)
-                    .disabled(!canSave)
+                    .disabled(!endpointValid)
                 }
             }
         }
@@ -175,7 +170,7 @@ public struct AssistantMCPServerEditorSheet: View {
         #endif
     }
 
-    private func saveServer() {
+    private func saveServer(trimmedEndpoint: String) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackName = URL(string: trimmedEndpoint)?.host ?? "MCP"
         let config = AssistantMCPServerConfig(
