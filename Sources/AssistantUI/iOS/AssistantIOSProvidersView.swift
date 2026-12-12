@@ -1901,7 +1901,7 @@ public struct AssistantIOSModelPickerSheet: View {
             if !isExpanded, items.count > Self.collapsedModelLimit {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
-                        expandedProviderIDs.insert(provider.id)
+                        _ = expandedProviderIDs.insert(provider.id)
                     }
                 } label: {
                     HStack {
