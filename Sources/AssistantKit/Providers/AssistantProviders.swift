@@ -1093,6 +1093,7 @@ public final class AIProviderStore {
                 var changed = false
                 for (id, key) in loaded {
                     self.loadingCredentialIDs.remove(id)
+                    guard self.providers.contains(where: { $0.id == id }) else { continue }
                     if self.loadedCredentialIDs.contains(id) { continue }
                     self.loadedCredentialIDs.insert(id)
                     self.apiKeyCache[id] = key
@@ -1363,7 +1364,7 @@ public final class AIProviderStore {
                 : String(localized: "Connected · \(models.count) models available", bundle: .module)
             return AIProviderTestResult(succeeded: true, latencyMs: ms, message: msg, discoveredModels: models)
         } catch {
-            if config.kind.wireFormat == .anthropicMessages {
+            if config.resolvedWireFormat == .anthropicMessages {
                 do {
                     try await pingAnthropicEndpoint(config: config, apiKey: effectiveKey)
                     let ms = elapsedMilliseconds(since: start)

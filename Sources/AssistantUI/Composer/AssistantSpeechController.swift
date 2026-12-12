@@ -14,6 +14,36 @@ import Observation
 @preconcurrency import AVFoundation
 @preconcurrency import Speech
 
+private final class SpeechAudioResources: @unchecked Sendable {
+    var audioEngine: AVAudioEngine?
+    var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    var recognitionTask: SFSpeechRecognitionTask?
+    var startTask: Task<Void, Never>?
+    var didActivateAudioSession = false
+
+    func tearDown() {
+        startTask?.cancel()
+        startTask = nil
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        audioEngine = nil
+        recognitionRequest = nil
+        recognitionTask = nil
+        #if os(iOS)
+        if didActivateAudioSession {
+            didActivateAudioSession = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
+    }
+
+    deinit {
+        tearDown()
+    }
+}
+
 @MainActor
 @Observable
 public final class AssistantSpeechController {
@@ -21,19 +51,19 @@ public final class AssistantSpeechController {
     public private(set) var liveTranscript = ""
     public private(set) var errorMessage: String?
 
-    @ObservationIgnored private var audioEngine: AVAudioEngine?
-    @ObservationIgnored private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    @ObservationIgnored private var recognitionTask: SFSpeechRecognitionTask?
+    @ObservationIgnored private let resources = SpeechAudioResources()
     @ObservationIgnored private var commitHandler: ((String) -> Void)?
 
     public init() {}
 
     public func toggle(onCommit: @escaping (String) -> Void) {
-        if isRecording {
-            stop(commit: true)
+        if isRecording || resources.startTask != nil {
+            stop(commit: isRecording)
         } else {
             commitHandler = onCommit
-            Task { await start() }
+            resources.startTask = Task { [weak self] in
+                await self?.start()
+            }
         }
     }
 
@@ -47,6 +77,11 @@ public final class AssistantSpeechController {
     }
 
     private func start() async {
+        defer {
+            if !isRecording {
+                resources.startTask = nil
+            }
+        }
         errorMessage = nil
         liveTranscript = ""
 
@@ -55,6 +90,7 @@ public final class AssistantSpeechController {
                 continuation.resume(returning: status)
             }
         }
+        guard !Task.isCancelled else { return }
         guard authStatus == .authorized else {
             errorMessage = String(localized: "Speech recognition permission was denied.", bundle: .module)
             return
@@ -62,6 +98,7 @@ public final class AssistantSpeechController {
 
         #if os(iOS)
         let micGranted = await AVAudioApplication.requestRecordPermission()
+        guard !Task.isCancelled else { return }
         guard micGranted else {
             errorMessage = String(localized: "Microphone permission was denied.", bundle: .module)
             return
@@ -72,12 +109,14 @@ public final class AssistantSpeechController {
             errorMessage = String(localized: "Speech recognition is currently unavailable.", bundle: .module)
             return
         }
+        guard !Task.isCancelled else { return }
 
         do {
             #if os(iOS)
             let audioSession = AVAudioSession.sharedInstance()
             try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            resources.didActivateAudioSession = true
             #endif
 
             let engine = AVAudioEngine()
@@ -94,11 +133,12 @@ public final class AssistantSpeechController {
             engine.prepare()
             try engine.start()
 
-            audioEngine = engine
-            recognitionRequest = request
+            resources.audioEngine = engine
+            resources.recognitionRequest = request
+            resources.startTask = nil
             isRecording = true
 
-            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            resources.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 let text = result?.bestTranscription.formattedString
                 let isFinal = result?.isFinal ?? false
                 let errDesc = error?.localizedDescription
@@ -124,13 +164,7 @@ public final class AssistantSpeechController {
     }
 
     private func cleanup() {
-        audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        recognitionRequest?.endAudio()
-        recognitionTask?.cancel()
-        audioEngine = nil
-        recognitionRequest = nil
-        recognitionTask = nil
+        resources.tearDown()
         commitHandler = nil
         isRecording = false
         liveTranscript = ""

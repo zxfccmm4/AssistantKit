@@ -109,6 +109,7 @@ public final class AssistantSession {
     private weak var manager: AssistantManager?
     private let remoteClient: RemoteLLMClient
     private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var activeRunToken: UInt64 = 0
     private var thinkingStartInstant: ContinuousClock.Instant?
     @ObservationIgnored private var liveStreamStartDate = Date()
     private var onDeviceSessionBox: AnyObject?
@@ -581,6 +582,7 @@ public final class AssistantSession {
         let originalText = messages[index].text
         guard !originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
+        let runToken = beginRunToken()
         isStreaming = true
         rewritingMessageID = id
         manager.markExecuting(conversationID, running: true)
@@ -590,6 +592,7 @@ public final class AssistantSession {
             let apiKey = await manager.providerStore.apiKeyAsync(for: config.id)
             var rewritten = ""
             do {
+                try Task.checkCancellation()
                 let turn = try await self.remoteClient.streamCompletion(
                     config: config,
                     apiKey: apiKey,
@@ -598,56 +601,73 @@ public final class AssistantSession {
                     tools: [],
                     onReasoningDelta: nil,
                     onTextDelta: { @MainActor [weak self] delta in
-                        guard let self, let idx = self.messages.firstIndex(where: { $0.id == id }) else { return }
+                        guard let self, self.activeRunToken == runToken,
+                              let idx = self.messages.firstIndex(where: { $0.id == id })
+                        else { return }
                         rewritten += delta
                         self.messages[idx].text = rewritten
                     }
                 )
+                try Task.checkCancellation()
+                guard self.activeRunToken == runToken else { return }
                 let final = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let idx = self.messages.firstIndex(where: { $0.id == id }) {
+                    var updated = self.messages[idx]
                     if !final.isEmpty, final != originalText {
                         let archived = AssistantReplyVersion(
                             text: originalText,
-                            reasoning: self.messages[idx].reasoning,
-                            thinkingDuration: self.messages[idx].thinkingDuration,
-                            thinkingSignature: self.messages[idx].thinkingSignature,
-                            modelLabel: self.messages[idx].modelLabel,
-                            createdAt: self.messages[idx].timestamp
+                            reasoning: updated.reasoning,
+                            thinkingDuration: updated.thinkingDuration,
+                            thinkingSignature: updated.thinkingSignature,
+                            modelLabel: updated.modelLabel,
+                            createdAt: updated.timestamp
                         )
-                        var updatedVersions = self.messages[idx].previousVersions
+                        var updatedVersions = updated.previousVersions
                         updatedVersions.insert(archived, at: 0)
-                        self.messages[idx].previousVersions = AssistantReplyVersion.normalized(updatedVersions)
-                        self.messages[idx].text = final
-                        self.messages[idx].timestamp = Date()
+                        updated.previousVersions = AssistantReplyVersion.normalized(updatedVersions)
+                        updated.text = final
+                        updated.timestamp = Date()
                     } else {
-                        self.messages[idx].text = originalText
+                        updated.text = originalText
                     }
+                    self.messages[idx] = updated
                 }
                 self.persistMessages()
+            } catch is CancellationError {
+                return
             } catch {
+                guard self.activeRunToken == runToken else { return }
                 if let idx = self.messages.firstIndex(where: { $0.id == id }) {
                     self.messages[idx].text = originalText
                 }
                 self.persistMessages()
             }
+            guard self.activeRunToken == runToken else { return }
             self.rewritingMessageID = nil
-            self.finishStreamingState()
+            self.finishStreamingState(expectedToken: runToken)
         }
     }
 
     public func stopGenerating() {
+        let stopToken = beginRunToken()
         activeTask?.cancel()
         activeTask = nil
         approvalGate.denyPending()
 
-        for idx in messages.indices {
-            if messages[idx].role == .toolCall, messages[idx].toolExecution?.isRunning == true {
-                messages[idx].toolExecution?.status = .cancelled
-                messages[idx].toolExecution?.isError = true
-                if messages[idx].toolExecution?.output.isEmpty == true {
-                    messages[idx].toolExecution?.output = String(localized: "Cancelled by user.", bundle: .module)
+        var updated = messages
+        var modifiedTools = false
+        for idx in updated.indices {
+            if updated[idx].role == .toolCall, updated[idx].toolExecution?.isRunning == true {
+                updated[idx].toolExecution?.status = .cancelled
+                updated[idx].toolExecution?.isError = true
+                if updated[idx].toolExecution?.output.isEmpty == true {
+                    updated[idx].toolExecution?.output = String(localized: "Cancelled by user.", bundle: .module)
                 }
+                modifiedTools = true
             }
+        }
+        if modifiedTools {
+            messages = updated
         }
 
         let partial = streamText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -681,7 +701,7 @@ public final class AssistantSession {
             persistMessages()
         }
         rewritingMessageID = nil
-        finishStreamingState()
+        finishStreamingState(expectedToken: stopToken)
     }
 
     public func resetOnDeviceContext() {
@@ -701,6 +721,8 @@ public final class AssistantSession {
                 text: String(localized: "Compressed from \"\(sourceTitle)\"", bundle: .module)
             )
         )
+        let runToken = beginRunToken()
+        activeTask?.cancel()
         isStreaming = true
         streamText = ""
         streamReasoning = ""
@@ -717,6 +739,7 @@ public final class AssistantSession {
             await AssistantTaskContext.$conversationID.withValue(cid) {
                 guard let self else { return }
                 do {
+                    try Task.checkCancellation()
                     let clipped = ConversationContextBuilder.clipPreservingHeadAndTail(sourceTranscript, maxChars: 160_000, headRatio: 0.35)
                     let turn = try await self.streamWithBalancedEmitter(
                         config: config,
@@ -725,6 +748,8 @@ public final class AssistantSession {
                         messages: [.user(text: "Please summarize and compress this conversation so we can continue seamlessly:\n\n\(clipped)")],
                         tools: []
                     )
+                    try Task.checkCancellation()
+                    guard self.activeRunToken == runToken else { return }
                     let finalText = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let finalReasoning = turn.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !finalText.isEmpty {
@@ -739,11 +764,12 @@ public final class AssistantSession {
                         )
                     }
                 } catch is CancellationError {
-                    // Handled by stopGenerating()
+                    return
                 } catch {
+                    guard self.activeRunToken == runToken else { return }
                     self.appendMessage(AssistantChatMessage(role: .error, text: error.localizedDescription))
                 }
-                self.finishStreamingState()
+                self.finishStreamingState(expectedToken: runToken)
             }
         }
     }
@@ -754,15 +780,16 @@ public final class AssistantSession {
         guard let manager else { return }
         let selection = manager.effectiveSelection(for: conversationID)
         let cid = conversationID
+        let runToken = beginRunToken()
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             await AssistantTaskContext.$conversationID.withValue(cid) {
                 guard let self else { return }
                 switch selection {
                 case .appleIntelligence:
-                    await self.runAppleIntelligenceTurn()
+                    await self.runAppleIntelligenceTurn(runToken: runToken)
                 case .applePrivateCloudCompute:
-                    await self.runPrivateCloudComputeTurn()
+                    await self.runPrivateCloudComputeTurn(runToken: runToken)
                 case let .custom(providerId):
                     guard let config = manager.resolvedProviderConfig(for: cid, providerId: providerId) else {
                         self.appendMessage(
@@ -773,13 +800,13 @@ public final class AssistantSession {
                         )
                         return
                     }
-                    await self.runRemoteProviderLoop(config: config)
+                    await self.runRemoteProviderLoop(config: config, runToken: runToken)
                 }
             }
         }
     }
 
-    private func runRemoteProviderLoop(config: AIProviderConfig) async {
+    private func runRemoteProviderLoop(config: AIProviderConfig, runToken: UInt64) async {
         guard let manager else { return }
         isStreaming = true
         streamText = ""
@@ -946,7 +973,10 @@ public final class AssistantSession {
                         break
                     }
                     await executeToolCall(call, using: toolSet, turnGroupID: turnGroupID)
+                    try Task.checkCancellation()
                 }
+                try Task.checkCancellation()
+                guard activeRunToken == runToken else { return }
                 activeToolStatus = nil
                 if requestedAgentUpgrade { break }
 
@@ -1009,14 +1039,16 @@ public final class AssistantSession {
                 }
             }
 
-            finishStreamingState()
+            guard activeRunToken == runToken else { return }
+            finishStreamingState(expectedToken: runToken)
             schedulePostActions(using: config, apiKey: apiKey)
         } catch is CancellationError {
-            // Handled by stopGenerating()
+            return
         } catch {
+            guard activeRunToken == runToken else { return }
             preservePartialStreamIfNeeded(modelLabel: config.model)
             appendMessage(AssistantChatMessage(role: .error, text: error.localizedDescription))
-            finishStreamingState()
+            finishStreamingState(expectedToken: runToken)
         }
     }
 
@@ -1458,7 +1490,7 @@ public final class AssistantSession {
     }
     #endif
 
-    private func runAppleIntelligenceTurn() async {
+    private func runAppleIntelligenceTurn(runToken: UInt64) async {
         guard let manager else { return }
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
@@ -1524,15 +1556,16 @@ public final class AssistantSession {
                 )
                 onDeviceExchangeCount += 1
             } catch is CancellationError {
-                // Handled by stopGenerating()
+                return
             } catch where Self.isAgentModeUpgradeError(error) {
                 onDeviceSessionBox = nil
             } catch {
+                guard activeRunToken == runToken else { return }
                 preservePartialStreamIfNeeded(modelLabel: String(localized: "Apple Intelligence", bundle: .module))
                 appendMessage(AssistantChatMessage(role: .error, text: error.localizedDescription))
             }
 
-            finishStreamingState()
+            finishStreamingState(expectedToken: runToken)
             return
         }
         #endif
@@ -1541,7 +1574,7 @@ public final class AssistantSession {
 
     // MARK: - Apple Intelligence Private Cloud Compute (macOS 27+ / iOS 27+)
 
-    private func runPrivateCloudComputeTurn() async {
+    private func runPrivateCloudComputeTurn(runToken: UInt64) async {
         guard let manager else { return }
         #if canImport(FoundationModels) && compiler(>=6.4)
         if #available(macOS 27.0, iOS 27.0, *) {
@@ -1595,10 +1628,11 @@ public final class AssistantSession {
                     )
                 )
             } catch is CancellationError {
-                // Handled by stopGenerating()
+                return
             } catch where Self.isAgentModeUpgradeError(error) {
                 onDeviceSessionBox = nil
             } catch let pccError as PrivateCloudComputeLanguageModel.Error {
+                guard activeRunToken == runToken else { return }
                 preservePartialStreamIfNeeded(modelLabel: String(localized: "Apple Intelligence (PCC)", bundle: .module))
                 let friendly: String
                 switch pccError {
@@ -1613,11 +1647,12 @@ public final class AssistantSession {
                 }
                 appendMessage(AssistantChatMessage(role: .error, text: friendly))
             } catch {
+                guard activeRunToken == runToken else { return }
                 preservePartialStreamIfNeeded(modelLabel: String(localized: "Apple Intelligence (PCC)", bundle: .module))
                 appendMessage(AssistantChatMessage(role: .error, text: error.localizedDescription))
             }
 
-            finishStreamingState()
+            finishStreamingState(expectedToken: runToken)
             return
         }
         #endif
@@ -1940,7 +1975,15 @@ public final class AssistantSession {
         manager?.persistMessages(messages, for: conversationID)
     }
 
-    private func finishStreamingState() {
+    private func beginRunToken() -> UInt64 {
+        activeRunToken &+= 1
+        return activeRunToken
+    }
+
+    private func finishStreamingState(expectedToken: UInt64? = nil) {
+        if let expectedToken, activeRunToken != expectedToken {
+            return
+        }
         cancelStreamSilenceTimer()
         activeToolStatus = nil
         streamText = ""

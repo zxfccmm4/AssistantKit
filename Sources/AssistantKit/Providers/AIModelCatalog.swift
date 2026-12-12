@@ -277,10 +277,12 @@ public nonisolated enum AIModelCatalog {
         let baseModels = models.isEmpty ? recommendedModels : models
         let allIDs = deduplicated(pinnedModels + baseModels)
         let pinnedOrder: [String: Int] = Dictionary(
-            uniqueKeysWithValues: deduplicated(pinnedModels).enumerated().map { ($0.element.lowercased(), $0.offset) }
+            deduplicated(pinnedModels).enumerated().map { ($0.element.lowercased(), $0.offset) },
+            uniquingKeysWith: { first, _ in first }
         )
         let recommendedOrder: [String: Int] = Dictionary(
-            uniqueKeysWithValues: deduplicated(recommendedModels).enumerated().map { ($0.element.lowercased(), $0.offset) }
+            deduplicated(recommendedModels).enumerated().map { ($0.element.lowercased(), $0.offset) },
+            uniquingKeysWith: { first, _ in first }
         )
 
         var pinned: [AIModelDisplayInfo] = []

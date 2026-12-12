@@ -136,9 +136,25 @@ public nonisolated final class AssistantConversationDiskStore: @unchecked Sendab
         }
     }
 
-    /// Blocks until all queued disk writes have completed (useful for graceful shutdown and tests).
+    /// Blocks until all queued and debounced disk writes have completed (useful for graceful shutdown and tests).
     public func flushPendingWrites() {
-        ioQueue.sync {}
+        stateLock.lock()
+        pendingIndexWork?.cancel()
+        pendingIndexWork = nil
+        let pendingIndex = latestIndexSnapshot
+        latestIndexSnapshot = nil
+        stateLock.unlock()
+
+        ioQueue.sync {
+            if let snapshot = pendingIndex {
+                try? FileManager.default.createDirectory(at: self.conversationsDirectory, withIntermediateDirectories: true)
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                if let data = try? encoder.encode(snapshot) {
+                    try? data.write(to: self.indexURL, options: .atomic)
+                }
+            }
+        }
     }
 
     public func deleteMessages(for id: UUID) {

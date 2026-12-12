@@ -324,6 +324,11 @@ private final class AudioAttachmentPreviewPlayer: NSObject, AVAudioPlayerDelegat
             return
         }
         do {
+            #if os(iOS)
+            let audioSession = AVAudioSession.sharedInstance()
+            try? audioSession.setCategory(.playback, mode: .default)
+            try? audioSession.setActive(true)
+            #endif
             let p = try AVAudioPlayer(data: data)
             p.delegate = self
             p.prepareToPlay()

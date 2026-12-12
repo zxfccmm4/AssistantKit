@@ -743,12 +743,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             maxTokens: maxTokens
         )
 
-        var request = makeBaseRequest(url: url, config: config)
-        let effectiveToken = (apiKey?.isEmpty == false) ? apiKey : config.kind.defaultAuthToken
-        if let token = effectiveToken, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        var request = makeBaseRequest(url: url, config: config, apiKey: apiKey, wireFormat: .openAIChatCompletions)
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
 
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -886,12 +882,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             maxTokens: maxTokens
         )
 
-        var request = makeBaseRequest(url: url, config: config)
-        let effectiveToken = (apiKey?.isEmpty == false) ? apiKey : config.kind.defaultAuthToken
-        if let token = effectiveToken, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        var request = makeBaseRequest(url: url, config: config, apiKey: apiKey, wireFormat: .openAIResponses)
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
 
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -1084,12 +1076,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             enablePromptCaching: enablePromptCaching
         )
 
-        var request = makeBaseRequest(url: url, config: config)
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        if let key = apiKey, !key.isEmpty {
-            request.setValue(key, forHTTPHeaderField: "x-api-key")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        var request = makeBaseRequest(url: url, config: config, apiKey: apiKey, wireFormat: .anthropicMessages)
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
 
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -1198,15 +1186,36 @@ public nonisolated struct RemoteLLMClient: Sendable {
 
     // MARK: - Helpers
 
-    private func makeBaseRequest(url: URL, config: AIProviderConfig) -> URLRequest {
+    private func makeBaseRequest(
+        url: URL,
+        config: AIProviderConfig,
+        apiKey: String?,
+        wireFormat: AIWireFormat
+    ) -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveToken = (trimmedKey?.isEmpty == false) ? trimmedKey : config.kind.defaultAuthToken
+        switch wireFormat {
+        case .openAIChatCompletions, .openAIResponses:
+            if let token = effectiveToken, !token.isEmpty {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+        case .anthropicMessages:
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            if let token = effectiveToken, !token.isEmpty {
+                request.setValue(token, forHTTPHeaderField: "x-api-key")
+            }
+        }
+
         if let ua = config.customUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines), !ua.isEmpty {
             request.setValue(ua, forHTTPHeaderField: "User-Agent")
         }
+        // Apply user customHeaders last so explicit header overrides win (matching AIProviderStore.applyAuthHeaders).
         for (headerKey, headerValue) in config.customHeaders where !headerKey.trimmingCharacters(in: .whitespaces).isEmpty {
             request.setValue(headerValue, forHTTPHeaderField: headerKey)
         }

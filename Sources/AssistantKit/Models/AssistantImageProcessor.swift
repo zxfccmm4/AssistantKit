@@ -25,6 +25,7 @@ public nonisolated enum AssistantImageProcessor {
     /// Longest edge of the lightweight thumbnail shown in attachment chips.
     public static let previewPixelSize: Int = 480
     public static let previewCompressionQuality: CGFloat = 0.7
+    private static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
 
     public struct Result: Equatable, Sendable {
         public let data: Data
@@ -128,7 +129,7 @@ public nonisolated enum AssistantImageProcessor {
             let scale = CGFloat(cappedEdge) / CGFloat(longest)
             let targetW = max(1, Int((CGFloat(width) * scale).rounded()))
             let targetH = max(1, Int((CGFloat(height) * scale).rounded()))
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let colorSpace = Self.deviceRGBColorSpace
             let bitmapInfo: UInt32 = hasAlpha
                 ? CGImageAlphaInfo.premultipliedLast.rawValue
                 : CGImageAlphaInfo.noneSkipLast.rawValue
@@ -239,34 +240,38 @@ public nonisolated enum AssistantImageProcessor {
         let sampleW = max(1, Int((CGFloat(width) * scale).rounded()))
         let sampleH = max(1, Int((CGFloat(height) * scale).rounded()))
 
-        var pixels = [UInt8](repeating: 255, count: sampleW * sampleH * 4)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = Self.deviceRGBColorSpace
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let ctx = pixels.withUnsafeMutableBytes({ raw -> CGContext? in
-            guard let base = raw.baseAddress else { return nil }
-            return CGContext(
-                data: base,
-                width: sampleW,
-                height: sampleH,
-                bitsPerComponent: 8,
-                bytesPerRow: sampleW * 4,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
-            )
-        }) else {
+        guard let ctx = CGContext(
+            data: nil,
+            width: sampleW,
+            height: sampleH,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleW * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
             return true
         }
-        ctx.clear(CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
 
-        var idx = 3
-        while idx < pixels.count {
-            if pixels[idx] < 255 {
-                return true
+        return withExtendedLifetime(ctx) {
+            guard let base = ctx.data else { return true }
+            let bytes = base.assumingMemoryBound(to: UInt8.self)
+            let bytesPerRow = ctx.bytesPerRow
+            let rowByteWidth = sampleW * 4
+            for row in 0 ..< sampleH {
+                let rowStart = row * bytesPerRow
+                var col = 3
+                while col < rowByteWidth {
+                    if bytes[rowStart + col] < 255 {
+                        return true
+                    }
+                    col += 4
+                }
             }
-            idx += 4
+            return false
         }
-        return false
     }
 
     private static func metadataIsClean(_ properties: [CFString: Any]?) -> Bool {
