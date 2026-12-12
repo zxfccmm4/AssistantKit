@@ -24,7 +24,7 @@ public enum DemoFixtures {
     /// Generates a 2600x1600 JPEG carrying fake GPS + EXIF tags, then passes it
     /// through `AssistantAttachmentBuilder.buildImageAttachment` so you can verify
     /// ImageIO downscaling (<= 2048px), EXIF scrubbing, and 480px preview creation.
-    public static func makeSampleHighResEXIFImageAttachment() -> AssistantAttachment? {
+    public nonisolated static func makeSampleHighResEXIFImageAttachment() -> AssistantAttachment? {
         let width = 2600
         let height = 1600
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -156,7 +156,7 @@ public enum DemoFixtures {
     public static func makeLargeSampleLog() -> String {
         var lines = [
             "=== AssistantKit Demo Diagnostic Log (1,500+ chars) ===",
-            "Timestamp: \(ISO8601DateFormatter().string(from: Date()))",
+            "Timestamp: \(Date().formatted(.iso8601))",
             "",
         ]
         for idx in 1 ... 32 {

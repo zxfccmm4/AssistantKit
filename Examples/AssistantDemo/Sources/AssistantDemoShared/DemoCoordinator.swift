@@ -29,6 +29,8 @@ public final class DemoCoordinator {
     public static let customBackendProviderID = "demo-custom-backend"
     public static let mcpServerID = UUID(uuidString: "D3000000-0000-0000-0000-000000000001")!
     private let localBackend = DemoCustomLocalBackend()
+    @ObservationIgnored private var cachedCodeActions: AssistantMarkdownCodeActions?
+    @ObservationIgnored private var bannerTask: Task<Void, Never>?
 
     public enum DemoAccentPreset: String, CaseIterable, Identifiable, Sendable {
         case indigo = "Indigo"
@@ -74,7 +76,10 @@ public final class DemoCoordinator {
     }
 
     public var codeActions: AssistantMarkdownCodeActions {
-        AssistantMarkdownCodeActions(
+        if let cachedCodeActions {
+            return cachedCodeActions
+        }
+        let actions = AssistantMarkdownCodeActions(
             onInsertCommand: { [weak self] cmd in
                 self?.assistant.draftText = cmd
                 self?.showBanner(String(localized: "Insert Command callback placed code into the composer", bundle: .module))
@@ -88,6 +93,8 @@ public final class DemoCoordinator {
                 self?.showBanner(String(localized: "Save Snippet callback triggered (\(lang) · \(block.content.count) chars)", bundle: .module))
             }
         )
+        cachedCodeActions = actions
+        return actions
     }
 
     public init() {
@@ -263,28 +270,42 @@ public final class DemoCoordinator {
     }
 
     public func attachSampleEXIFImage() {
-        guard let att = DemoFixtures.makeSampleHighResEXIFImageAttachment() else { return }
-        assistant.draftAttachments.append(att)
-        AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-        let details = att.subtitle ?? ""
-        showBanner(String(localized: "Generated 2600×1600 GPS/EXIF photo and normalized via ImageIO to \(details)", bundle: .module))
+        Task { @MainActor [weak self] in
+            let attachment = await Task.detached(priority: .userInitiated) {
+                DemoFixtures.makeSampleHighResEXIFImageAttachment()
+            }.value
+            guard let self, let att = attachment else { return }
+            self.assistant.draftAttachments.append(att)
+            AssistantHaptics.play(.lightTap, strength: self.assistant.hapticStrength)
+            let details = att.subtitle ?? ""
+            self.showBanner(String(localized: "Generated 2600×1600 GPS/EXIF photo and normalized via ImageIO to \(details)", bundle: .module))
+        }
     }
 
     public func attachSamplePDFAsText() {
-        guard let url = DemoFixtures.makeSamplePDFFileURL(),
-              let att = AssistantAttachmentBuilder.buildPDFTextAttachment(from: url)
-        else { return }
-        assistant.draftAttachments.append(att)
-        AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-        showBanner(String(localized: "Generated 2-page sample PDF and extracted text attachment (you can also drag \(url.lastPathComponent) to test the import dialog)", bundle: .module))
+        guard let url = DemoFixtures.makeSamplePDFFileURL() else { return }
+        Task { @MainActor [weak self] in
+            let attachment = await Task.detached(priority: .userInitiated) {
+                AssistantAttachmentBuilder.buildPDFTextAttachment(from: url)
+            }.value
+            guard let self, let att = attachment else { return }
+            self.assistant.draftAttachments.append(att)
+            AssistantHaptics.play(.lightTap, strength: self.assistant.hapticStrength)
+            self.showBanner(String(localized: "Generated 2-page sample PDF and extracted text attachment (you can also drag \(url.lastPathComponent) to test the import dialog)", bundle: .module))
+        }
     }
 
     public func attachSamplePDFAsImages() {
         guard let url = DemoFixtures.makeSamplePDFFileURL() else { return }
-        let atts = AssistantAttachmentBuilder.renderPDFPagesAsImageAttachments(from: url, maxPages: 4)
-        assistant.draftAttachments.append(contentsOf: atts)
-        AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-        showBanner(String(localized: "Rendered sample PDF pages into \(atts.count) image attachments", bundle: .module))
+        Task { @MainActor [weak self] in
+            let atts = await Task.detached(priority: .userInitiated) {
+                AssistantAttachmentBuilder.renderPDFPagesAsImageAttachments(from: url, maxPages: 4)
+            }.value
+            guard let self else { return }
+            self.assistant.draftAttachments.append(contentsOf: atts)
+            AssistantHaptics.play(.lightTap, strength: self.assistant.hapticStrength)
+            self.showBanner(String(localized: "Rendered sample PDF pages into \(atts.count) image attachments", bundle: .module))
+        }
     }
 
     #if os(macOS)
@@ -332,11 +353,13 @@ public final class DemoCoordinator {
     }
 
     public func showBanner(_ message: String) {
+        bannerTask?.cancel()
         bannerMessage = message
-        Task { @MainActor in
+        bannerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3.0))
-            if bannerMessage == message {
-                bannerMessage = nil
+            guard !Task.isCancelled else { return }
+            if self?.bannerMessage == message {
+                self?.bannerMessage = nil
             }
         }
     }

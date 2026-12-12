@@ -14,7 +14,15 @@ import Foundation
 import Network
 
 public final class MockLocalServer: @unchecked Sendable {
+    private static let maxRequestBytes = 16 * 1024 * 1024
+    private static let headerSeparator = Data("\r\n\r\n".utf8)
+    private static let sseDataPrefix = Data("data: ".utf8)
+    private static let sseFrameSuffix = Data("\n\n".utf8)
+    private static let sseDoneFrame = Data("data: [DONE]\n\n".utf8)
+
     private let queue = DispatchQueue(label: "com.assistantkit.demo.mockserver")
+    /// Confined exclusively to `queue`.
+    private let isoFormatter = ISO8601DateFormatter()
     private var listener: NWListener?
     public private(set) var port: UInt16 = 0
 
@@ -27,6 +35,10 @@ public final class MockLocalServer: @unchecked Sendable {
     }
 
     public init() {}
+
+    deinit {
+        stop()
+    }
 
     public func start() throws -> UInt16 {
         let params = NWParameters.tcp
@@ -100,10 +112,20 @@ public final class MockLocalServer: @unchecked Sendable {
             if let chunk {
                 accumulated.append(chunk)
             }
+            if accumulated.count > Self.maxRequestBytes {
+                connection.cancel()
+                return
+            }
 
-            if let parsed = self.tryParseHTTPRequest(from: accumulated) {
+            switch self.tryParseHTTPRequest(from: accumulated) {
+            case let .parsed(parsed):
                 self.route(parsed, on: connection)
                 return
+            case .malformed:
+                connection.cancel()
+                return
+            case .incomplete:
+                break
             }
 
             if isComplete {
@@ -121,16 +143,21 @@ public final class MockLocalServer: @unchecked Sendable {
         let body: Data
     }
 
-    private func tryParseHTTPRequest(from data: Data) -> HTTPRequest? {
-        let separator = Data("\r\n\r\n".utf8)
-        guard let headerEndRange = data.range(of: separator) else { return nil }
+    private enum HTTPParseResult {
+        case incomplete
+        case malformed
+        case parsed(HTTPRequest)
+    }
+
+    private func tryParseHTTPRequest(from data: Data) -> HTTPParseResult {
+        guard let headerEndRange = data.range(of: Self.headerSeparator) else { return .incomplete }
         let headerData = data[..<headerEndRange.lowerBound]
-        guard let headerText = String(data: headerData, encoding: .utf8) else { return nil }
+        guard let headerText = String(data: headerData, encoding: .utf8) else { return .malformed }
 
         let lines = headerText.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
+        guard let requestLine = lines.first else { return .malformed }
         let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2 else { return nil }
+        guard parts.count >= 2 else { return .malformed }
         let method = String(parts[0])
         let path = String(parts[1])
 
@@ -143,13 +170,22 @@ public final class MockLocalServer: @unchecked Sendable {
             }
         }
 
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
+        let contentLength: Int
+        if let rawLength = headers["content-length"] {
+            guard let parsed = Int(rawLength), parsed >= 0, parsed <= Self.maxRequestBytes else {
+                return .malformed
+            }
+            contentLength = parsed
+        } else {
+            contentLength = 0
+        }
+
         let bodyStart = headerEndRange.upperBound
         let availableBodyCount = data.count - bodyStart
-        guard availableBodyCount >= contentLength else { return nil }
+        guard availableBodyCount >= contentLength else { return .incomplete }
 
         let body = Data(data[bodyStart ..< (bodyStart + contentLength)])
-        return HTTPRequest(method: method, path: path, headers: headers, body: body)
+        return .parsed(HTTPRequest(method: method, path: path, headers: headers, body: body))
     }
 
     // MARK: - Router
@@ -239,13 +275,12 @@ public final class MockLocalServer: @unchecked Sendable {
             let name = params["name"] as? String ?? "unknown"
             let args = params["arguments"] as? [String: Any] ?? [:]
             let tzID = (args["timezone"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let formatter = ISO8601DateFormatter()
             if let tzID, let tz = TimeZone(identifier: tzID) {
-                formatter.timeZone = tz
+                isoFormatter.timeZone = tz
             } else {
-                formatter.timeZone = .current
+                isoFormatter.timeZone = .current
             }
-            let nowStr = formatter.string(from: Date())
+            let nowStr = isoFormatter.string(from: Date())
             let host = ProcessInfo.processInfo.hostName
             let text = "MCP tool `\(name)` succeeded.\n- Time: \(nowStr)\n- Host: \(host)\n- OS: \(ProcessInfo.processInfo.operatingSystemVersionString)"
             sendJSON(
@@ -496,13 +531,28 @@ public final class MockLocalServer: @unchecked Sendable {
                           let url = imgObj["url"] as? String,
                           let comma = url.firstIndex(of: ",")
                 {
-                    let b64 = String(url[url.index(after: comma)...])
-                    sizes.append(Data(base64Encoded: b64)?.count ?? 0)
+                    let b64 = url[url.index(after: comma)...]
+                    sizes.append(Self.estimatedDecodedBase64ByteCount(of: b64))
                 }
             }
             return (texts.joined(separator: "\n"), sizes.count, sizes)
         }
         return ("", 0, [])
+    }
+
+    private static func estimatedDecodedBase64ByteCount(of base64: Substring) -> Int {
+        var count = 0
+        var padding = 0
+        for byte in base64.utf8 {
+            if byte == 0x3D { // '='
+                padding += 1
+                count += 1
+            } else if byte > 0x20 {
+                count += 1
+            }
+        }
+        guard count > 0 else { return 0 }
+        return max(0, (count * 3) / 4 - padding)
     }
 
     private func collectTrailingToolResults(from messages: [[String: Any]]) -> [(name: String, preview: String)] {
@@ -562,7 +612,7 @@ public final class MockLocalServer: @unchecked Sendable {
         if !toolCalls.isEmpty {
             frames.append(makeSSEFrame(model: model, delta: ["tool_calls": toolCalls]))
         }
-        frames.append(Data("data: [DONE]\n\n".utf8))
+        frames.append(Self.sseDoneFrame)
 
         sendFramesSequentially(frames, index: 0, on: connection)
     }
@@ -598,9 +648,10 @@ public final class MockLocalServer: @unchecked Sendable {
             ],
         ]
         let jsonData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-        var out = Data("data: ".utf8)
+        var out = Data(capacity: Self.sseDataPrefix.count + jsonData.count + Self.sseFrameSuffix.count)
+        out.append(Self.sseDataPrefix)
         out.append(jsonData)
-        out.append(Data("\n\n".utf8))
+        out.append(Self.sseFrameSuffix)
         return out
     }
 
