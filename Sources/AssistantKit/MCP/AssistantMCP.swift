@@ -1022,10 +1022,7 @@ public final class AssistantMCPTool: AssistantTool, @unchecked Sendable {
         self.server = server
         self.descriptor = descriptor
         self.client = client
-        let sanitizedServer = server.name
-            .lowercased()
-            .replacingOccurrences(of: #"[^a-z0-9_]+"#, with: "_", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        let sanitizedServer = Self.sanitizeServerIdentifier(server.name)
         let prefix = sanitizedServer.isEmpty ? "mcp" : "mcp_\(sanitizedServer)"
         self.functionName = "\(prefix)__\(descriptor.name)"
         self.displayName = "\(server.name): \(descriptor.name)"
@@ -1079,6 +1076,26 @@ public final class AssistantMCPTool: AssistantTool, @unchecked Sendable {
             toolName: descriptor.name,
             arguments: arguments.decodedDictionary()
         )
+    }
+
+    private static func sanitizeServerIdentifier(_ raw: String) -> String {
+        var out = ""
+        out.reserveCapacity(raw.utf8.count)
+        var lastWasUnderscore = false
+        for scalar in raw.lowercased().unicodeScalars {
+            let v = scalar.value
+            let isAllowed = (v >= 0x61 && v <= 0x7A) || (v >= 0x30 && v <= 0x39) || v == 0x5F
+            if isAllowed {
+                out.unicodeScalars.append(scalar)
+                lastWasUnderscore = (v == 0x5F)
+            } else if !lastWasUnderscore {
+                out.append("_")
+                lastWasUnderscore = true
+            }
+        }
+        while out.first == "_" { out.removeFirst() }
+        while out.last == "_" { out.removeLast() }
+        return out
     }
 }
 
@@ -1203,8 +1220,35 @@ public final class AssistantMCPService {
     }
 
     public func refreshAllEnabledServers() async {
-        for server in servers where server.isEnabled {
-            await refreshTools(for: server.id)
+        let enabledServers = servers.filter(\.isEnabled)
+        guard !enabledServers.isEmpty else { return }
+
+        for server in enabledServers {
+            refreshingServerIDs.insert(server.id)
+            lastErrors.removeValue(forKey: server.id)
+        }
+        let client = self.client
+
+        await withTaskGroup(of: (UUID, Result<[AssistantMCPToolDescriptor], Error>).self) { group in
+            for server in enabledServers {
+                group.addTask {
+                    do {
+                        let tools = try await client.listTools(server: server)
+                        return (server.id, .success(tools))
+                    } catch {
+                        return (server.id, .failure(error))
+                    }
+                }
+            }
+            for await (serverID, outcome) in group {
+                refreshingServerIDs.remove(serverID)
+                switch outcome {
+                case let .success(tools):
+                    discoveredTools[serverID] = tools
+                case let .failure(error):
+                    lastErrors[serverID] = error.localizedDescription
+                }
+            }
         }
     }
 

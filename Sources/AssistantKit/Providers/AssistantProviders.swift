@@ -603,6 +603,30 @@ public nonisolated struct AssistantModelCapabilities: OptionSet, Codable, Hashab
         }
     }
 
+    private static let explicitNonVisualTokens: [String] = [
+        "deepseek-reasoner", "deepseek-r1", "deepseek-chat", "deepseek-v3", "deepseek-v2",
+        "o1-mini", "o3-mini", "codellama", "codegemma", "starcoder",
+        "qwen2.5-coder", "qwen-coder", "text-embedding", "whisper",
+    ]
+    private static let explicitVisualTokens: [String] = [
+        "vision", "-vl", "vl-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-4-turbo",
+        "o1", "o3", "o4", "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku",
+        "gemini", "grok-2-vision", "grok-3", "grok-4", "llava", "pixtral", "minicpm-v",
+        "gemma-3", "gemma3", "llama-3.2-11b", "llama-3.2-90b", "llama-4", "molmo", "internvl",
+    ]
+    private static let reasoningTokens: [String] = [
+        "reasoner", "-r1", "o1", "o3", "o4", "gpt-5", "thinking", "qwq", "kimi-k2",
+        "claude-3-7", "claude-sonnet-4", "claude-opus-4", "gemini-2.5", "gemini-3",
+    ]
+    private static let preservedThinkingTokens: [String] = [
+        "kimi-k2", "kimi-thinking", "deepseek-reasoner", "deepseek-v3.2",
+    ]
+    private static let auditoryTokens: [String] = [
+        "gpt-4o-audio", "gpt-4o-mini-audio", "gpt-audio",
+        "gemini-2.0", "gemini-2.5", "gemini-3",
+        "qwen2-audio", "qwen-omni", "qwen2.5-omni", "ultravox", "voxtral",
+    ]
+
     public static func inferred(
         modelID: String,
         providerKind: AIProviderKind? = nil
@@ -610,23 +634,9 @@ public nonisolated struct AssistantModelCapabilities: OptionSet, Codable, Hashab
         let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var caps: AssistantModelCapabilities = [.tools]
 
-        let explicitNonVisualTokens = [
-            "deepseek-reasoner", "deepseek-r1", "deepseek-chat", "deepseek-v3", "deepseek-v2",
-            "o1-mini", "o3-mini", "codellama", "codegemma", "starcoder",
-            "qwen2.5-coder", "qwen-coder", "text-embedding", "whisper",
-        ]
-        let explicitVisualTokens = [
-            "vision", "-vl", "vl-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-4-turbo",
-            "o1", "o3", "o4", "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku",
-            "gemini", "grok-2-vision", "grok-3", "grok-4", "llava", "pixtral", "minicpm-v",
-            "gemma-3", "gemma3", "llama-3.2-11b", "llama-3.2-90b", "llama-4", "molmo", "internvl",
-        ]
-
         let matchesNonVisual = explicitNonVisualTokens.contains { lower.contains($0) }
-        let matchesVisual = explicitVisualTokens.contains { lower.contains($0) }
-
         if !matchesNonVisual {
-            if matchesVisual {
+            if explicitVisualTokens.contains(where: { lower.contains($0) }) {
                 caps.insert(.visual)
             } else if let providerKind {
                 switch providerKind {
@@ -638,15 +648,15 @@ public nonisolated struct AssistantModelCapabilities: OptionSet, Codable, Hashab
             }
         }
 
-        let reasoningTokens = [
-            "reasoner", "-r1", "o1", "o3", "o4", "gpt-5", "thinking", "qwq", "kimi-k2",
-            "claude-3-7", "claude-sonnet-4", "claude-opus-4", "gemini-2.5", "gemini-3",
-        ]
         if reasoningTokens.contains(where: { lower.contains($0) }) {
             caps.insert(.reasoning)
         }
 
-        let baseName = lower.split(separator: "/").last.map(String.init) ?? lower
+        let baseName: Substring = if let slash = lower.lastIndex(of: "/") {
+            lower[lower.index(after: slash)...]
+        } else {
+            lower[...]
+        }
         let isOpenAIReasoningOrGPT5 = baseName == "o1" || baseName.hasPrefix("o1-")
             || baseName == "o3" || baseName.hasPrefix("o3-")
             || baseName == "o4" || baseName.hasPrefix("o4-")
@@ -655,16 +665,10 @@ public nonisolated struct AssistantModelCapabilities: OptionSet, Codable, Hashab
             caps.insert(.developerRole)
         }
 
-        let preservedThinkingTokens = ["kimi-k2", "kimi-thinking", "deepseek-reasoner", "deepseek-v3.2"]
         if preservedThinkingTokens.contains(where: { lower.contains($0) }) {
             caps.insert(.preservedThinking)
         }
 
-        let auditoryTokens = [
-            "gpt-4o-audio", "gpt-4o-mini-audio", "gpt-audio",
-            "gemini-2.0", "gemini-2.5", "gemini-3",
-            "qwen2-audio", "qwen-omni", "qwen2.5-omni", "ultravox", "voxtral",
-        ]
         if auditoryTokens.contains(where: { lower.contains($0) }) {
             caps.insert(.auditory)
         }
@@ -922,8 +926,9 @@ public final class AIProviderStore {
         if let storedPCC = defaults.object(forKey: pccEnabledStorageKey) as? Bool {
             self.privateCloudComputeEnabled = storedPCC
         }
-        self.appleIntelligenceStatus = AppleIntelligenceStatus.current
-        self.privateCloudComputeStatus = ApplePrivateCloudComputeStatus.current
+        // Read cached availability without spawning redundant duplicate probes — `refreshAppleIntelligenceAvailability()` below refreshes both once.
+        self.appleIntelligenceStatus = AppleAvailabilityCache.shared.cachedApple().status ?? .unavailable
+        self.privateCloudComputeStatus = AppleAvailabilityCache.shared.cachedPCC().status ?? .unavailable
         loadFromDisk()
         preloadCredentials(for: providers.map(\.id))
 

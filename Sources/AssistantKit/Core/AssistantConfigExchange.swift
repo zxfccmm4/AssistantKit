@@ -97,7 +97,7 @@ public nonisolated struct AssistantConfigExchangeBundle: Codable, Equatable, Sen
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let version = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        guard version <= Self.currentSchemaVersion else {
+        guard (1 ... Self.currentSchemaVersion).contains(version) else {
             throw AssistantConfigExchangeError.unsupportedSchemaVersion(version)
         }
         self.schemaVersion = version
@@ -161,9 +161,6 @@ public nonisolated struct AssistantConfigExchangeBundle: Codable, Equatable, Sen
     }
 
     public static func decodeJSONString(_ text: String) throws -> AssistantConfigExchangeBundle {
-        guard let data = text.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8) else {
-            throw AssistantConfigExchangeError.invalidUTF8
-        }
-        return try decodeJSON(data)
+        try decodeJSON(Data(text.utf8))
     }
 }

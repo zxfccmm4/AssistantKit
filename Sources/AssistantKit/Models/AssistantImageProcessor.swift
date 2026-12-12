@@ -159,6 +159,111 @@ public nonisolated enum AssistantImageProcessor {
         return encode(targetImage, hasAlpha: hasAlpha, jpegQuality: jpegQuality)
     }
 
+    /// Normalizes encoded image bytes and generates its lightweight preview thumbnail
+    /// in a single ImageIO decode pass, avoiding a redundant second decode.
+    public static func processWithPreview(
+        data: Data,
+        maxPixelSize: Int = Self.maxPixelSize,
+        jpegQuality: CGFloat = Self.jpegCompressionQuality,
+        previewPixelSize: Int = Self.previewPixelSize,
+        previewQuality: CGFloat = Self.previewCompressionQuality
+    ) -> (result: Result, previewData: Data?)? {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0
+        else { return nil }
+
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let sourceWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let sourceHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let cappedEdge = max(1, maxPixelSize)
+
+        let targetEdge = (sourceWidth > 0 && sourceHeight > 0 && max(sourceWidth, sourceHeight) <= cappedEdge)
+            ? max(sourceWidth, sourceHeight)
+            : cappedEdge
+
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceThumbnailMaxPixelSize: targetEdge,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary)
+        else { return nil }
+
+        let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
+        let hasAlpha = hasTranslucentPixels(cgImage)
+        guard let encoded = encode(cgImage, hasAlpha: hasAlpha, jpegQuality: jpegQuality) else {
+            return nil
+        }
+
+        let finalResult: Result
+        if encoded.data.count >= data.count,
+           sourceWidth > 0, sourceHeight > 0,
+           max(sourceWidth, sourceHeight) <= cappedEdge,
+           metadataIsClean(properties),
+           let original = originalPayload(source: source, data: data, pixelSize: pixelSize)
+        {
+            finalResult = original
+        } else {
+            finalResult = encoded
+        }
+
+        let preview = Self.previewData(for: cgImage, maxPixelSize: previewPixelSize, quality: previewQuality)
+        return (finalResult, preview)
+    }
+
+    /// Generates a small upright JPEG thumbnail directly from an already-decoded `CGImage`.
+    public static func previewData(
+        for cgImage: CGImage,
+        maxPixelSize: Int = Self.previewPixelSize,
+        quality: CGFloat = Self.previewCompressionQuality
+    ) -> Data? {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+        let cappedEdge = max(1, maxPixelSize)
+        let longest = max(width, height)
+
+        let previewImage: CGImage
+        if longest > cappedEdge {
+            let scale = CGFloat(cappedEdge) / CGFloat(longest)
+            let targetW = max(1, Int((CGFloat(width) * scale).rounded()))
+            let targetH = max(1, Int((CGFloat(height) * scale).rounded()))
+            guard let ctx = CGContext(
+                data: nil,
+                width: targetW,
+                height: targetH,
+                bitsPerComponent: 8,
+                bytesPerRow: targetW * 4,
+                space: Self.deviceRGBColorSpace,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .medium
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            guard let scaled = ctx.makeImage() else { return nil }
+            previewImage = scaled
+        } else {
+            previewImage = cgImage
+        }
+
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else { return nil }
+        CGImageDestinationAddImage(
+            destination,
+            previewImage,
+            [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+        )
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
     /// Generates a small upright JPEG thumbnail for attachment bars.
     public static func previewData(
         for data: Data,

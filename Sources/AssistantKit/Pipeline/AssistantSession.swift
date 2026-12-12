@@ -118,6 +118,11 @@ public final class AssistantSession {
     @ObservationIgnored private var pendingCarriedVersions: [AssistantReplyVersion] = []
     /// Fires a subtle "Waiting for response…" indicator if streaming stalls > 2.5s without progress.
     @ObservationIgnored private var streamSilenceTask: Task<Void, Never>?
+    @ObservationIgnored private var lastStreamProgressInstant: ContinuousClock.Instant = .now
+    @ObservationIgnored private var autoTitleTask: Task<Void, Never>?
+    @ObservationIgnored private var summaryTask: Task<Void, Never>?
+    @ObservationIgnored private var referenceIndexByURL: [String: Int] = [:]
+    @ObservationIgnored private var nextReferenceIndex: Int = 1
     private static let streamSilenceDelay: Duration = .milliseconds(2_500)
 
     private static let promptTimestampFormatter: DateFormatter = {
@@ -191,19 +196,21 @@ public final class AssistantSession {
         }
         let opToolNames = manager?.configuration.operationToolNames ?? []
         var nextActiveOp: AssistantActivitySummary.Operation?
-        for msg in messages.reversed() {
-            guard msg.role == .toolCall,
-                  let exec = msg.toolExecution,
-                  exec.isRunning,
-                  opToolNames.contains(exec.toolName)
-            else { continue }
-            nextActiveOp = AssistantActivitySummary.Operation.from(
-                id: "tool.\(msg.id.uuidString)",
-                title: msg.text.isEmpty ? exec.toolName : msg.text,
-                execution: exec,
-                operationToolNames: opToolNames
-            )
-            break
+        if !opToolNames.isEmpty {
+            for msg in messages.reversed() {
+                guard msg.role == .toolCall,
+                      let exec = msg.toolExecution,
+                      exec.isRunning,
+                      opToolNames.contains(exec.toolName)
+                else { continue }
+                nextActiveOp = AssistantActivitySummary.Operation.from(
+                    id: "tool.\(msg.id.uuidString)",
+                    title: msg.text.isEmpty ? exec.toolName : msg.text,
+                    execution: exec,
+                    operationToolNames: opToolNames
+                )
+                break
+            }
         }
         if activeOperation != nextActiveOp {
             activeOperation = nextActiveOp
@@ -279,19 +286,22 @@ public final class AssistantSession {
     /// Recent prominent tool operations in this session (newest last).
     public func recentOperations(limit: Int = 6) -> [AssistantActivitySummary.Operation] {
         let opNames = manager?.configuration.operationToolNames ?? []
+        guard !opNames.isEmpty, limit > 0 else { return [] }
         var ops: [AssistantActivitySummary.Operation] = []
+        ops.reserveCapacity(limit)
         for msg in messages.reversed() {
-            guard msg.role == .toolCall, let exec = msg.toolExecution else { continue }
+            guard msg.role == .toolCall,
+                  let exec = msg.toolExecution,
+                  opNames.contains(exec.toolName)
+            else { continue }
             let op = AssistantActivitySummary.Operation.from(
                 id: "tool.\(msg.id.uuidString)",
                 title: msg.text.isEmpty ? exec.toolName : msg.text,
                 execution: exec,
                 operationToolNames: opNames
             )
-            if op.isProminentOperation {
-                ops.append(op)
-                if ops.count >= limit { break }
-            }
+            ops.append(op)
+            if ops.count >= limit { break }
         }
         return ops.reversed()
     }
@@ -303,26 +313,56 @@ public final class AssistantSession {
     @discardableResult
     public func registerReferenceURL(_ urlString: String) -> Int {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let existing = linkedReferences.first(where: { $0.value == trimmed })?.key {
+        if let existing = referenceIndexByURL[trimmed] {
             return existing
         }
-        let nextIndex = (linkedReferences.keys.max() ?? 0) + 1
-        linkedReferences[nextIndex] = trimmed
-        return nextIndex
+        let assigned = nextReferenceIndex
+        nextReferenceIndex += 1
+        referenceIndexByURL[trimmed] = assigned
+        linkedReferences[assigned] = trimmed
+        return assigned
     }
 
     /// Registers multiple reference URLs and returns their assigned 1-based citation indices.
     @discardableResult
     public func registerReferenceURLs(_ urls: [String]) -> [Int] {
-        urls.compactMap { raw in
+        var indices: [Int] = []
+        indices.reserveCapacity(urls.count)
+        var pendingAdds: [(Int, String)] = []
+        for raw in urls {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            return registerReferenceURL(trimmed)
+            guard !trimmed.isEmpty else { continue }
+            if let existing = referenceIndexByURL[trimmed] {
+                indices.append(existing)
+            } else {
+                let assigned = nextReferenceIndex
+                nextReferenceIndex += 1
+                referenceIndexByURL[trimmed] = assigned
+                pendingAdds.append((assigned, trimmed))
+                indices.append(assigned)
+            }
         }
+        if !pendingAdds.isEmpty {
+            var updated = linkedReferences
+            for (idx, url) in pendingAdds {
+                updated[idx] = url
+            }
+            linkedReferences = updated
+        }
+        return indices
     }
 
     public func clearLinkedReferences() {
+        referenceIndexByURL.removeAll()
+        nextReferenceIndex = 1
         linkedReferences.removeAll()
+    }
+
+    internal func cancelBackgroundTasks() {
+        autoTitleTask?.cancel()
+        autoTitleTask = nil
+        summaryTask?.cancel()
+        summaryTask = nil
     }
 
     private func resolveCitationsIfNeeded(_ text: String) -> String {
@@ -424,23 +464,25 @@ public final class AssistantSession {
               let verIdx = messages[idx].previousVersions.firstIndex(where: { $0.id == versionID })
         else { return }
 
-        var versions = messages[idx].previousVersions
+        var updated = messages[idx]
+        var versions = updated.previousVersions
         let selected = versions.remove(at: verIdx)
-        if let currentSnapshot = makeReplyVersion(from: messages[idx]) {
+        if let currentSnapshot = makeReplyVersion(from: updated) {
             versions.insert(currentSnapshot, at: 0)
         }
 
-        messages[idx].text = selected.text
-        messages[idx].reasoning = selected.reasoning
-        messages[idx].thinkingDuration = selected.thinkingDuration
-        messages[idx].thinkingSignature = selected.thinkingSignature
-        messages[idx].isPlaceholderText = false
+        updated.text = selected.text
+        updated.reasoning = selected.reasoning
+        updated.thinkingDuration = selected.thinkingDuration
+        updated.thinkingSignature = selected.thinkingSignature
+        updated.isPlaceholderText = false
         if let model = selected.modelLabel {
-            messages[idx].modelLabel = model
+            updated.modelLabel = model
         }
-        messages[idx].tokenUsage = selected.tokenUsage
-        messages[idx].timestamp = selected.createdAt
-        messages[idx].previousVersions = AssistantReplyVersion.normalized(versions)
+        updated.tokenUsage = selected.tokenUsage
+        updated.timestamp = selected.createdAt
+        updated.previousVersions = AssistantReplyVersion.normalized(versions)
+        messages[idx] = updated
 
         onDeviceSessionBox = nil
         persistMessages()
@@ -521,14 +563,16 @@ public final class AssistantSession {
         guard !trimmed.isEmpty, !isStreaming,
               let index = messages.firstIndex(where: { $0.id == messageID && $0.role == .user })
         else { return }
-        messages[index].text = trimmed
+        var updatedList = messages
+        updatedList[index].text = trimmed
         if let newAttachments {
-            messages[index].attachments = newAttachments
+            updatedList[index].attachments = newAttachments
         }
-        messages[index].timestamp = Date()
-        if index + 1 < messages.count {
-            messages.removeSubrange((index + 1)...)
+        updatedList[index].timestamp = Date()
+        if index + 1 < updatedList.count {
+            updatedList.removeSubrange((index + 1)...)
         }
+        messages = updatedList
         invalidateCompactionIfBoundaryRemoved()
         onDeviceSessionBox = nil
         persistMessages()
@@ -591,6 +635,13 @@ public final class AssistantSession {
             guard let self else { return }
             let apiKey = await manager.providerStore.apiKeyAsync(for: config.id)
             var rewritten = ""
+            let emitter = BalancedEmitter(duration: 0.28, frequency: 16, adaptiveToLength: true) { @MainActor [weak self] chunk in
+                guard let self, self.activeRunToken == runToken,
+                      let idx = self.messages.firstIndex(where: { $0.id == id })
+                else { return }
+                rewritten += chunk
+                self.messages[idx].text = rewritten
+            }
             do {
                 try Task.checkCancellation()
                 let turn = try await self.remoteClient.streamCompletion(
@@ -600,14 +651,11 @@ public final class AssistantSession {
                     messages: [.user(text: originalText)],
                     tools: [],
                     onReasoningDelta: nil,
-                    onTextDelta: { @MainActor [weak self] delta in
-                        guard let self, self.activeRunToken == runToken,
-                              let idx = self.messages.firstIndex(where: { $0.id == id })
-                        else { return }
-                        rewritten += delta
-                        self.messages[idx].text = rewritten
+                    onTextDelta: { delta in
+                        await emitter.add(delta)
                     }
                 )
+                await emitter.flushAndWait()
                 try Task.checkCancellation()
                 guard self.activeRunToken == runToken else { return }
                 let final = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -634,8 +682,10 @@ public final class AssistantSession {
                 }
                 self.persistMessages()
             } catch is CancellationError {
+                await emitter.cancel()
                 return
             } catch {
+                await emitter.cancel()
                 guard self.activeRunToken == runToken else { return }
                 if let idx = self.messages.firstIndex(where: { $0.id == id }) {
                     self.messages[idx].text = originalText
@@ -740,7 +790,9 @@ public final class AssistantSession {
                 guard let self else { return }
                 do {
                     try Task.checkCancellation()
-                    let clipped = ConversationContextBuilder.clipPreservingHeadAndTail(sourceTranscript, maxChars: 160_000, headRatio: 0.35)
+                    let clipped = await Task.detached(priority: .userInitiated) {
+                        ConversationContextBuilder.clipPreservingHeadAndTail(sourceTranscript, maxChars: 160_000, headRatio: 0.35)
+                    }.value
                     let turn = try await self.streamWithBalancedEmitter(
                         config: config,
                         apiKey: apiKey,
@@ -877,20 +929,7 @@ public final class AssistantSession {
                 lastEstimatedTokens = prepared.estimatedTokens
 
                 let activeCaps = manager.activeModelCapabilities(for: conversationID)
-                let supportsVisual = activeCaps.contains(.visual)
-                let supportsAudio = activeCaps.contains(.auditory)
-                let wireTurns: [LLMConversationTurn] = (supportsVisual && supportsAudio)
-                    ? prepared.turns
-                    : prepared.turns.map { turn in
-                        if case let .user(text, images, audio) = turn {
-                            return .user(
-                                text: text,
-                                images: supportsVisual ? images : [],
-                                audio: supportsAudio ? audio : []
-                            )
-                        }
-                        return turn
-                    }
+                let wireTurns = Self.filterTurns(prepared.turns, for: activeCaps)
 
                 let turn = try await streamCompletionWithRetry(
                     config: config,
@@ -904,10 +943,18 @@ public final class AssistantSession {
                 let replyText = resolveCitationsIfNeeded(rawReplyText)
                 let replyReasoning = turn.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
                 let thinkingDuration = finalizeThinkingDuration()
-                let generatedAttachments = Self.makeImageAttachments(
-                    from: turn.generatedImages,
-                    defaultNamePrefix: String(localized: "Generated Image", bundle: .module)
-                )
+                let generatedPrefix = String(localized: "Generated Image", bundle: .module)
+                let generatedAttachments: [AssistantAttachment]
+                if !turn.generatedImages.isEmpty, streamGeneratedImages.count == turn.generatedImages.count {
+                    generatedAttachments = Self.renumberedGeneratedAttachments(streamGeneratedImages, prefix: generatedPrefix)
+                } else if !turn.generatedImages.isEmpty {
+                    let rawImages = turn.generatedImages
+                    generatedAttachments = await Task.detached(priority: .userInitiated) {
+                        Self.makeImageAttachments(from: rawImages, defaultNamePrefix: generatedPrefix)
+                    }.value
+                } else {
+                    generatedAttachments = []
+                }
 
                 if turn.toolCalls.isEmpty {
                     if !replyText.isEmpty || !replyReasoning.isEmpty || !generatedAttachments.isEmpty {
@@ -1000,21 +1047,31 @@ public final class AssistantSession {
                             compactedUpToMessageID: wrapBoundary
                         )
                     }.value
+                    let wrapCaps = manager.activeModelCapabilities(for: conversationID)
+                    let wrapTurns = Self.filterTurns(wrapPrepared.turns, for: wrapCaps)
                     if let summaryTurn = try? await streamCompletionWithRetry(
                         config: config,
                         apiKey: apiKey,
                         systemPrompt: wrapPrepared.systemPrompt,
-                        messages: wrapPrepared.turns,
+                        messages: wrapTurns,
                         tools: []
                     ) {
                         let summaryText = resolveCitationsIfNeeded(
                             summaryTurn.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         )
                         let summaryReasoning = summaryTurn.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let summaryAttachments = Self.makeImageAttachments(
-                            from: summaryTurn.generatedImages,
-                            defaultNamePrefix: String(localized: "Generated Image", bundle: .module)
-                        )
+                        let summaryPrefix = String(localized: "Generated Image", bundle: .module)
+                        let summaryAttachments: [AssistantAttachment]
+                        if !summaryTurn.generatedImages.isEmpty, streamGeneratedImages.count == summaryTurn.generatedImages.count {
+                            summaryAttachments = Self.renumberedGeneratedAttachments(streamGeneratedImages, prefix: summaryPrefix)
+                        } else if !summaryTurn.generatedImages.isEmpty {
+                            let rawImages = summaryTurn.generatedImages
+                            summaryAttachments = await Task.detached(priority: .userInitiated) {
+                                Self.makeImageAttachments(from: rawImages, defaultNamePrefix: summaryPrefix)
+                            }.value
+                        } else {
+                            summaryAttachments = []
+                        }
                         if !summaryText.isEmpty || !summaryReasoning.isEmpty || !summaryAttachments.isEmpty {
                             appendMessage(
                                 AssistantChatMessage(
@@ -1134,11 +1191,17 @@ public final class AssistantSession {
             if !output.references.isEmpty {
                 registerReferenceURLs(output.references)
             }
-            let toolAttachments = Self.makeToolOutputAttachments(
-                images: output.images,
-                audio: output.audio,
-                toolName: tool.displayName
-            )
+            let toolAttachments: [AssistantAttachment]
+            if output.images.isEmpty && output.audio.isEmpty {
+                toolAttachments = []
+            } else {
+                let rawImages = output.images
+                let rawAudio = output.audio
+                let toolDisplayName = tool.displayName
+                toolAttachments = await Task.detached(priority: .userInitiated) {
+                    Self.makeToolOutputAttachments(images: rawImages, audio: rawAudio, toolName: toolDisplayName)
+                }.value
+            }
             settleToolRow(
                 rowID: rowID,
                 output: finalText,
@@ -1195,14 +1258,16 @@ public final class AssistantSession {
         attachments: [AssistantAttachment] = []
     ) {
         guard let idx = messages.firstIndex(where: { $0.id == rowID }) else { return }
-        messages[idx].toolExecution?.output = output
-        messages[idx].toolExecution?.isError = isError
-        messages[idx].toolExecution?.status = status
-        messages[idx].toolExecution?.targets = targets
-        messages[idx].toolExecution?.durationMs = durationMs
+        var updated = messages[idx]
+        updated.toolExecution?.output = output
+        updated.toolExecution?.isError = isError
+        updated.toolExecution?.status = status
+        updated.toolExecution?.targets = targets
+        updated.toolExecution?.durationMs = durationMs
         if !attachments.isEmpty {
-            messages[idx].attachments = attachments
+            updated.attachments = attachments
         }
+        messages[idx] = updated
         persistMessages()
     }
 
@@ -1273,6 +1338,7 @@ public final class AssistantSession {
             self.streamText += chunk
         }
 
+        let reasoningFlushGate = ReasoningFlushGate()
         armStreamSilenceTimer()
         defer { cancelStreamSilenceTimer() }
 
@@ -1301,16 +1367,19 @@ public final class AssistantSession {
                 try await customBackend.streamCompletion(request: request) { event in
                     switch event {
                     case let .reasoningDelta(delta):
-                        await accumulator.appendReasoning(delta)
+                        accumulator.appendReasoning(delta)
+                        reasoningFlushGate.markPending()
                         await reasoningEmitter.add(delta)
                     case let .textDelta(delta):
-                        await accumulator.appendText(delta)
-                        await reasoningEmitter.flushAndWait()
+                        accumulator.appendText(delta)
+                        if reasoningFlushGate.consumePending() {
+                            await reasoningEmitter.flushAndWait()
+                        }
                         await textEmitter.add(delta)
                     case let .toolCall(call):
-                        await accumulator.appendToolCall(call)
+                        accumulator.appendToolCall(call)
                     case let .imageGenerated(image):
-                        await accumulator.appendImage(image)
+                        accumulator.appendImage(image)
                         let liveAtts = Self.makeImageAttachments(
                             from: [image],
                             defaultNamePrefix: String(localized: "Generated Image", bundle: .module)
@@ -1321,12 +1390,12 @@ public final class AssistantSession {
                             self.streamGeneratedImages.append(contentsOf: liveAtts)
                         }
                     case let .thinkingSignature(sig):
-                        await accumulator.appendSignature(sig)
+                        accumulator.appendSignature(sig)
                     case let .usage(usage):
-                        await accumulator.setUsage(usage)
+                        accumulator.setUsage(usage)
                     }
                 }
-                turn = await accumulator.buildResponseTurn()
+                turn = accumulator.buildResponseTurn()
             } else {
                 turn = try await remoteClient.streamCompletion(
                     config: config,
@@ -1335,6 +1404,7 @@ public final class AssistantSession {
                     messages: messages,
                     tools: tools,
                     onReasoningDelta: { delta in
+                        reasoningFlushGate.markPending()
                         await reasoningEmitter.add(delta)
                     },
                     onImageGenerated: { image in
@@ -1349,12 +1419,16 @@ public final class AssistantSession {
                         }
                     },
                     onTextDelta: { delta in
-                        await reasoningEmitter.flushAndWait()
+                        if reasoningFlushGate.consumePending() {
+                            await reasoningEmitter.flushAndWait()
+                        }
                         await textEmitter.add(delta)
                     }
                 )
             }
-            await reasoningEmitter.flushAndWait()
+            if reasoningFlushGate.consumePending() {
+                await reasoningEmitter.flushAndWait()
+            }
             await textEmitter.flushAndWait()
             return turn
         } catch {
@@ -1365,23 +1439,34 @@ public final class AssistantSession {
     }
 
     private func recordStreamProgress() {
+        lastStreamProgressInstant = .now
         if activeToolStatus != nil {
             activeToolStatus = nil
         }
-        armStreamSilenceTimer()
+        if streamSilenceTask == nil {
+            armStreamSilenceTimer()
+        }
     }
 
     private func armStreamSilenceTimer() {
-        streamSilenceTask?.cancel()
+        lastStreamProgressInstant = .now
+        guard streamSilenceTask == nil else { return }
+        // Single looping watchdog task per stream (replaces per-chunk Task cancel/spawn churn).
         streamSilenceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.streamSilenceDelay)
-            guard !Task.isCancelled,
-                  let self,
-                  self.isStreaming,
-                  self.activeToolStatus == nil,
-                  !self.approvalGate.hasPendingRequest
-            else { return }
-            self.activeToolStatus = String(localized: "Waiting for response…", bundle: .module)
+            while !Task.isCancelled {
+                guard let self, self.isStreaming else { break }
+                let elapsed = self.lastStreamProgressInstant.duration(to: .now)
+                if elapsed < Self.streamSilenceDelay {
+                    let remaining = Self.streamSilenceDelay - elapsed
+                    try? await Task.sleep(for: remaining)
+                    continue
+                }
+                if self.activeToolStatus == nil && !self.approvalGate.hasPendingRequest {
+                    self.activeToolStatus = String(localized: "Waiting for response…", bundle: .module)
+                }
+                try? await Task.sleep(for: Self.streamSilenceDelay)
+            }
+            self?.streamSilenceTask = nil
         }
     }
 
@@ -1502,6 +1587,7 @@ public final class AssistantSession {
             guard let prompt = messages.last(where: { $0.role == .user })?.text else { return }
 
             isStreaming = true
+            liveStreamStartDate = Date()
             streamText = ""
             streamReasoning = ""
             manager.markExecuting(conversationID, running: true)
@@ -1529,7 +1615,9 @@ public final class AssistantSession {
                 } else {
                     var instructions = manager.buildInstructions(for: conversationID, compactForOnDevice: true)
                     let prior = Array(messages.dropLast())
-                    let digest = ConversationContextBuilder.buildOnDeviceHistoryDigest(from: prior)
+                    let digest = await Task.detached(priority: .userInitiated) {
+                        ConversationContextBuilder.buildOnDeviceHistoryDigest(from: prior)
+                    }.value
                     if !digest.isEmpty {
                         instructions += "\n\n" + digest
                     }
@@ -1541,9 +1629,18 @@ public final class AssistantSession {
                     onDeviceSessionBox = holder
                 }
 
+                var latestContent = ""
+                var lastPublish: ContinuousClock.Instant = .now - .milliseconds(100)
                 for try await snapshot in holder.session.streamResponse(to: prompt) {
                     try Task.checkCancellation()
-                    streamText = snapshot.content
+                    latestContent = snapshot.content
+                    if lastPublish.duration(to: .now) >= .milliseconds(60) {
+                        streamText = latestContent
+                        lastPublish = .now
+                    }
+                }
+                if streamText != latestContent {
+                    streamText = latestContent
                 }
                 let finalText = resolveCitationsIfNeeded(streamText.trimmingCharacters(in: .whitespacesAndNewlines))
                 appendMessage(
@@ -1586,6 +1683,7 @@ public final class AssistantSession {
             guard let prompt = messages.last(where: { $0.role == .user })?.text else { return }
 
             isStreaming = true
+            liveStreamStartDate = Date()
             streamText = ""
             streamReasoning = ""
             manager.markExecuting(conversationID, running: true)
@@ -1602,7 +1700,9 @@ public final class AssistantSession {
                 } else {
                     var instructions = manager.buildInstructions(for: conversationID, compactForOnDevice: false)
                     let prior = Array(messages.dropLast())
-                    let digest = ConversationContextBuilder.buildOnDeviceHistoryDigest(from: prior)
+                    let digest = await Task.detached(priority: .userInitiated) {
+                        ConversationContextBuilder.buildOnDeviceHistoryDigest(from: prior)
+                    }.value
                     if !digest.isEmpty {
                         instructions += "\n\n" + digest
                     }
@@ -1614,9 +1714,18 @@ public final class AssistantSession {
                     onDeviceSessionBox = holder
                 }
 
+                var latestContent = ""
+                var lastPublish: ContinuousClock.Instant = .now - .milliseconds(100)
                 for try await snapshot in holder.session.streamResponse(to: prompt) {
                     try Task.checkCancellation()
-                    streamText = snapshot.content
+                    latestContent = snapshot.content
+                    if lastPublish.duration(to: .now) >= .milliseconds(60) {
+                        streamText = latestContent
+                        lastPublish = .now
+                    }
+                }
+                if streamText != latestContent {
+                    streamText = latestContent
                 }
                 let finalText = resolveCitationsIfNeeded(streamText.trimmingCharacters(in: .whitespacesAndNewlines))
                 appendMessage(
@@ -1686,24 +1795,31 @@ public final class AssistantSession {
         // Skip background HTTP title/summary requests when running against a custom/local backend.
         if config.customBackendID != nil { return }
 
-        if conv.shouldAutoRename {
-            let sample = messages
-                .filter { ($0.role == .user || $0.role == .assistant) && !$0.trimmedText.isEmpty && !$0.isPlaceholderText }
-                .prefix(4)
-                .map { "\($0.role == .user ? "User" : "Assistant"): \(String($0.trimmedText.prefix(260)))" }
-                .joined(separator: "\n")
+        if conv.shouldAutoRename, autoTitleTask == nil {
+            var sampleParts: [String] = []
+            sampleParts.reserveCapacity(4)
+            for msg in messages {
+                guard (msg.role == .user || msg.role == .assistant), !msg.isPlaceholderText else { continue }
+                let trimmed = msg.trimmedText
+                guard !trimmed.isEmpty else { continue }
+                sampleParts.append("\(msg.role == .user ? "User" : "Assistant"): \(trimmed.prefix(260))")
+                if sampleParts.count >= 4 { break }
+            }
+            let sample = sampleParts.joined(separator: "\n")
 
             if !sample.isEmpty {
                 let cid = conversationID
                 let titlePrompt = manager.configuration.titleGenerationSystemPrompt
-                Task.detached(priority: .utility) { [remoteClient, weak manager] in
-                    guard let raw = try? await remoteClient.completeText(
+                let client = remoteClient
+                autoTitleTask = Task { @MainActor [weak self, weak manager] in
+                    defer { self?.autoTitleTask = nil }
+                    guard let raw = try? await client.completeText(
                         config: config,
                         apiKey: apiKey,
                         systemPrompt: titlePrompt,
                         userPrompt: sample,
                         maxTokens: 64
-                    ) else { return }
+                    ), !Task.isCancelled else { return }
 
                     var parsedEmoji = ""
                     var parsedTitle = ""
@@ -1716,66 +1832,64 @@ public final class AssistantSession {
                         }
                     }
                     guard !parsedTitle.isEmpty else { return }
-                    await MainActor.run {
-                        manager?.applyAutoTitle(
-                            for: cid,
-                            title: String(parsedTitle.prefix(40)),
-                            emoji: parsedEmoji.first.map(String.init)
-                        )
-                    }
+                    manager?.applyAutoTitle(
+                        for: cid,
+                        title: String(parsedTitle.prefix(40)),
+                        emoji: parsedEmoji.first.map(String.init)
+                    )
                 }
             }
         }
 
-        if manager.crossSessionMemoryEnabled {
-            let userCount = messages.filter { $0.role == .user }.count
+        if manager.crossSessionMemoryEnabled, summaryTask == nil {
+            var userCount = 0
+            for msg in messages where msg.role == .user {
+                userCount += 1
+                if userCount >= 2 { break }
+            }
             let delta = messages.count - conv.summaryMessageCount
             if userCount >= 2, delta >= 2 {
-                let digest = messages
-                    .filter {
-                        switch $0.role {
-                        case .user, .assistant:
-                            return !$0.trimmedText.isEmpty && !$0.isPlaceholderText
-                        case .toolCall:
-                            return $0.toolExecution != nil
-                        case .notice, .error:
-                            return false
-                        }
+                var digestLines: [String] = []
+                digestLines.reserveCapacity(20)
+                for msg in messages.reversed() {
+                    switch msg.role {
+                    case .user:
+                        guard !msg.isPlaceholderText else { continue }
+                        let trimmed = msg.trimmedText
+                        guard !trimmed.isEmpty else { continue }
+                        digestLines.append("User: \(trimmed.prefix(500))")
+                    case .assistant:
+                        guard !msg.isPlaceholderText else { continue }
+                        let trimmed = msg.trimmedText
+                        guard !trimmed.isEmpty else { continue }
+                        digestLines.append("Assistant: \(trimmed.prefix(600))")
+                    case .toolCall:
+                        guard let exec = msg.toolExecution else { continue }
+                        let targets = exec.targets.isEmpty ? "" : " (\(exec.targets.joined(separator: ", ")))"
+                        let out = exec.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                        digestLines.append("Tool \(exec.toolName)\(targets) [\(exec.status.rawValue)]: \(out.prefix(240))")
+                    case .notice, .error:
+                        continue
                     }
-                    .suffix(20)
-                    .map { msg -> String in
-                        switch msg.role {
-                        case .user:
-                            return "User: \(String(msg.trimmedText.prefix(500)))"
-                        case .assistant:
-                            return "Assistant: \(String(msg.trimmedText.prefix(600)))"
-                        case .toolCall:
-                            guard let exec = msg.toolExecution else { return "" }
-                            let targets = exec.targets.isEmpty ? "" : " (\(exec.targets.joined(separator: ", ")))"
-                            let out = exec.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                            return "Tool \(exec.toolName)\(targets) [\(exec.status.rawValue)]: \(String(out.prefix(240)))"
-                        case .notice, .error:
-                            return ""
-                        }
-                    }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n")
+                    if digestLines.count >= 20 { break }
+                }
+                let digest = digestLines.reversed().joined(separator: "\n")
                 let msgCount = messages.count
                 let cid = conversationID
                 let memoryPrompt = manager.configuration.memorySummarySystemPrompt
+                let client = remoteClient
 
-                Task.detached(priority: .utility) { [remoteClient, weak manager] in
-                    guard let summary = try? await remoteClient.completeText(
+                summaryTask = Task { @MainActor [weak self, weak manager] in
+                    defer { self?.summaryTask = nil }
+                    guard let summary = try? await client.completeText(
                         config: config,
                         apiKey: apiKey,
                         systemPrompt: memoryPrompt,
                         userPrompt: String(digest.prefix(10_000)),
                         maxTokens: 320
-                    ), !summary.isEmpty else { return }
+                    ), !Task.isCancelled, !summary.isEmpty else { return }
 
-                    await MainActor.run {
-                        manager?.saveSummary(summary, messageCount: msgCount, for: cid)
-                    }
+                    manager?.saveSummary(summary, messageCount: msgCount, for: cid)
                 }
             }
         }
@@ -1839,16 +1953,18 @@ public final class AssistantSession {
 
         let boundaryMessageID = messages[boundaryIndex].id
         let sliceToCompact = Array(messages[startIndex ... boundaryIndex])
-        let transcriptText = Self.formatMessagesForCompaction(sliceToCompact)
-        guard !transcriptText.isEmpty else { return false }
-
         let priorSummary = conv?.compactedSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var combinedInput = ""
-        if !priorSummary.isEmpty {
-            combinedInput += "[Existing Earlier Summary]\n\(priorSummary)\n\n"
-        }
-        combinedInput += "[New Turns to Merge]\n\(transcriptText)"
-        let clippedInput = ConversationContextBuilder.clipPreservingHeadAndTail(combinedInput, maxChars: 120_000, headRatio: 0.4)
+        let clippedInput = await Task.detached(priority: .userInitiated) { () -> String in
+            let transcriptText = Self.formatMessagesForCompaction(sliceToCompact)
+            guard !transcriptText.isEmpty else { return "" }
+            var combinedInput = ""
+            if !priorSummary.isEmpty {
+                combinedInput += "[Existing Earlier Summary]\n\(priorSummary)\n\n"
+            }
+            combinedInput += "[New Turns to Merge]\n\(transcriptText)"
+            return ConversationContextBuilder.clipPreservingHeadAndTail(combinedInput, maxChars: 120_000, headRatio: 0.4)
+        }.value
+        guard !clippedInput.isEmpty else { return false }
 
         isCompactingContext = true
         let previousStatus = activeToolStatus
@@ -1884,7 +2000,7 @@ public final class AssistantSession {
         return true
     }
 
-    private static func formatMessagesForCompaction(_ slice: [AssistantChatMessage]) -> String {
+    private nonisolated static func formatMessagesForCompaction(_ slice: [AssistantChatMessage]) -> String {
         var lines: [String] = []
         for msg in slice {
             switch msg.role {
@@ -1919,6 +2035,40 @@ public final class AssistantSession {
     }
 
     // MARK: - Helpers
+
+    private nonisolated static func filterTurns(
+        _ turns: [LLMConversationTurn],
+        for capabilities: AssistantModelCapabilities
+    ) -> [LLMConversationTurn] {
+        let supportsVisual = capabilities.contains(.visual)
+        let supportsAudio = capabilities.contains(.auditory)
+        guard !(supportsVisual && supportsAudio) else { return turns }
+        return turns.map { turn in
+            if case let .user(text, images, audio) = turn {
+                return .user(
+                    text: text,
+                    images: supportsVisual ? images : [],
+                    audio: supportsAudio ? audio : []
+                )
+            }
+            return turn
+        }
+    }
+
+    private nonisolated static func renumberedGeneratedAttachments(
+        _ attachments: [AssistantAttachment],
+        prefix: String
+    ) -> [AssistantAttachment] {
+        guard attachments.count > 1 else { return attachments }
+        return attachments.enumerated().map { idx, att in
+            var copy = att
+            let ext = (copy.mimeType?.lowercased().contains("jpeg") == true || copy.mimeType?.lowercased().contains("jpg") == true)
+                ? "jpg"
+                : (copy.mimeType?.lowercased().contains("webp") == true ? "webp" : "png")
+            copy.name = "\(prefix) \(idx + 1).\(ext)"
+            return copy
+        }
+    }
 
     private nonisolated static func makeImageAttachments(
         from images: [LLMImageAttachment],
@@ -1998,7 +2148,27 @@ public final class AssistantSession {
     }
 }
 
-private actor BackendStreamAccumulator {
+private final class ReasoningFlushGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = false
+
+    func markPending() {
+        lock.lock()
+        pending = true
+        lock.unlock()
+    }
+
+    func consumePending() -> Bool {
+        lock.lock()
+        let wasPending = pending
+        pending = false
+        lock.unlock()
+        return wasPending
+    }
+}
+
+private final class BackendStreamAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
     private var fullText = ""
     private var fullReasoning = ""
     private var toolCalls: [LLMToolCall] = []
@@ -2006,15 +2176,46 @@ private actor BackendStreamAccumulator {
     private var thinkingSignature = ""
     private var usage: LLMTokenUsage?
 
-    func appendReasoning(_ delta: String) { fullReasoning += delta }
-    func appendText(_ delta: String) { fullText += delta }
-    func appendToolCall(_ call: LLMToolCall) { toolCalls.append(call) }
-    func appendImage(_ image: LLMImageAttachment) { generatedImages.append(image) }
-    func appendSignature(_ sig: String) { thinkingSignature += sig }
-    func setUsage(_ usage: LLMTokenUsage) { self.usage = usage }
+    func appendReasoning(_ delta: String) {
+        lock.lock()
+        fullReasoning += delta
+        lock.unlock()
+    }
+
+    func appendText(_ delta: String) {
+        lock.lock()
+        fullText += delta
+        lock.unlock()
+    }
+
+    func appendToolCall(_ call: LLMToolCall) {
+        lock.lock()
+        toolCalls.append(call)
+        lock.unlock()
+    }
+
+    func appendImage(_ image: LLMImageAttachment) {
+        lock.lock()
+        generatedImages.append(image)
+        lock.unlock()
+    }
+
+    func appendSignature(_ sig: String) {
+        lock.lock()
+        thinkingSignature += sig
+        lock.unlock()
+    }
+
+    func setUsage(_ usage: LLMTokenUsage) {
+        lock.lock()
+        self.usage = usage
+        lock.unlock()
+    }
 
     func buildResponseTurn() -> LLMResponseTurn {
-        LLMResponseTurn(
+        lock.lock()
+        defer { lock.unlock() }
+        return LLMResponseTurn(
             text: fullText,
             reasoning: fullReasoning,
             toolCalls: toolCalls,

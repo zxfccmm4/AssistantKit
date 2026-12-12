@@ -9,7 +9,7 @@
 import Foundation
 import Security
 
-public nonisolated struct AssistantKeychainError: Error, CustomStringConvertible, Sendable {
+public nonisolated struct AssistantKeychainError: Error, LocalizedError, CustomStringConvertible, Sendable {
     public let status: OSStatus
 
     public init(status: OSStatus) {
@@ -21,6 +21,10 @@ public nonisolated struct AssistantKeychainError: Error, CustomStringConvertible
             return message
         }
         return "Keychain error \(status)"
+    }
+
+    public var errorDescription: String? {
+        description
     }
 }
 
