@@ -2,6 +2,11 @@
 
 All notable changes to AssistantKit are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com) and follows [Semantic Versioning](https://semver.org).
 
+## 0.3.2 - 2026-12-12
+
+### Fixes
+- **Discard `Set.insert` result inside `withAnimation` in `AssistantIOSProvidersView`**: Explicitly discard the `(inserted: Bool, memberAfterInsert: String)` return value of `expandedProviderIDs.insert(provider.id)` inside `Button`'s `withAnimation` closure so `AssistantUI` compiles cleanly for iOS under Xcode 26 / Swift 6.3.
+
 ## 0.3.1 - 2026-12-12
 
 ### Fixes
