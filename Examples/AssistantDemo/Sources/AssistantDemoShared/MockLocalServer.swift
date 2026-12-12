@@ -13,22 +13,27 @@
 import Foundation
 import Network
 
-final class MockLocalServer: @unchecked Sendable {
+public final class MockLocalServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.assistantkit.demo.mockserver")
     private var listener: NWListener?
-    private(set) var port: UInt16 = 0
+    public private(set) var port: UInt16 = 0
 
-    var baseURLString: String {
+    public var baseURLString: String {
         "http://127.0.0.1:\(port)/v1"
     }
 
-    var mcpEndpointString: String {
+    public var mcpEndpointString: String {
         "http://127.0.0.1:\(port)/mcp"
     }
 
-    func start() throws -> UInt16 {
+    public init() {}
+
+    public func start() throws -> UInt16 {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
+        // Bind strictly to IPv4 loopback (127.0.0.1) so iOS hardware runs stay
+        // intra-process without triggering external Local Network prompts or stalls.
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: params, on: .any)
         self.listener = listener
 
@@ -58,7 +63,11 @@ final class MockLocalServer: @unchecked Sendable {
         }
 
         listener.start(queue: queue)
-        readySem.wait()
+        if readySem.wait(timeout: .now() + 3.0) == .timedOut {
+            throw NSError(domain: "com.assistantkit.demo.mockserver", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "MockLocalServer listener timed out starting on loopback."
+            ])
+        }
         if let startError = errorBox.error {
             throw startError
         }
@@ -289,16 +298,19 @@ final class MockLocalServer: @unchecked Sendable {
         // 1. Handle post-tool-result round
         if lastRole == "tool" {
             let toolResults = collectTrailingToolResults(from: messages)
-            let reasoning = "已拿到工具返回结果，正在整理结构化摘要并附上可执行验证步骤…"
+            let reasoning = String(localized: "Received tool results; preparing a structured summary with executable verification steps…", bundle: .module)
             let summaryLines = toolResults.map { "- **`\($0.name)`**: \($0.preview)" }.joined(separator: "\n")
+            let heading = String(localized: "### Tool Execution Complete", bundle: .module)
+            let intro = String(localized: "Here is the summary from the tool calls above:", bundle: .module)
+            let tip = String(localized: "You can test **Copy as Image / View Raw / Rewrite / Fork** in the message context menu, or use the quick action buttons on the code block below:", bundle: .module)
             let reply = """
-            ### 工具执行完成
+            \(heading)
 
-            以下是刚才工具调用的返回摘要：
+            \(intro)
 
             \(summaryLines)
 
-            你可以继续测试右键回复菜单的 **复制为图片 / View Raw / Rewrite / Fork**，或使用下方代码块的快捷按钮：
+            \(tip)
 
             ```bash
             echo "AssistantKit Demo verified"
@@ -316,21 +328,26 @@ final class MockLocalServer: @unchecked Sendable {
         }
 
         // 2. Trigger MCP tool call when user mentions MCP / time and MCP tool is offered
+        let mcpKeywords = ["mcp", "time", "时间", "時間", "時刻", "시간"]
         if let mcpToolName = toolNames.first(where: { $0.hasPrefix("mcp_") }),
-           (lowerPrompt.contains("mcp") || lowerPrompt.contains("时间") || lowerPrompt.contains("time"))
+           mcpKeywords.contains(where: { lowerPrompt.contains($0) })
         {
+            let mcpReason = String(localized: "Query local Demo MCP server time and host status", bundle: .module)
             let call: [String: Any] = [
                 "index": 0,
                 "id": "call_mcp_\(UUID().uuidString.prefix(8))",
                 "type": "function",
                 "function": [
                     "name": mcpToolName,
-                    "arguments": #"{"reason":"查询本地 Demo MCP 服务器时间与主机状态","timezone":"Asia/Shanghai"}"#,
+                    "arguments": encodeJSONArguments([
+                        "reason": mcpReason,
+                        "timezone": TimeZone.current.identifier,
+                    ]),
                 ],
             ]
             streamSSE(
                 model: model,
-                reasoning: "检测到你询问 MCP / 服务器时间，准备调用已连接的本地 MCP 工具 `\(mcpToolName)`。",
+                reasoning: String(localized: "Detected an MCP / server time query; invoking connected local MCP tool `\(mcpToolName)`.", bundle: .module),
                 text: "",
                 toolCalls: [call],
                 on: connection
@@ -339,33 +356,39 @@ final class MockLocalServer: @unchecked Sendable {
         }
 
         // 3. Trigger local read-only + approval-gated tool calls when requested
-        if (lowerPrompt.contains("审批") || lowerPrompt.contains("approval") || lowerPrompt.contains("命令") || lowerPrompt.contains("tool") || lowerPrompt.contains("shell")),
+        let approvalKeywords = ["approval", "command", "tool", "shell", "审批", "審批", "命令", "承認", "승인"]
+        if approvalKeywords.contains(where: { lowerPrompt.contains($0) }),
            toolNames.contains("demo_run_command")
         {
             var calls: [[String: Any]] = []
             if toolNames.contains("demo_inspect_env") {
+                let envReason = String(localized: "Read current Demo runtime environment details first", bundle: .module)
                 calls.append([
                     "index": 0,
                     "id": "call_env_\(UUID().uuidString.prefix(8))",
                     "type": "function",
                     "function": [
                         "name": "demo_inspect_env",
-                        "arguments": #"{"reason":"先读取当前 Demo 运行环境信息"}"#,
+                        "arguments": encodeJSONArguments(["reason": envReason]),
                     ],
                 ])
             }
+            let cmdReason = String(localized: "Demonstrate inline risk approval card (Allow Once / Allow 1 Hour / Deny)", bundle: .module)
             calls.append([
                 "index": calls.count,
                 "id": "call_cmd_\(UUID().uuidString.prefix(8))",
                 "type": "function",
                 "function": [
                     "name": "demo_run_command",
-                    "arguments": #"{"reason":"演示内联风险审批卡片（Allow Once / Allow 1 Hour / Deny）","command":"sw_vers && uptime"}"#,
+                    "arguments": encodeJSONArguments([
+                        "reason": cmdReason,
+                        "command": "sw_vers && uptime",
+                    ]),
                 ],
             ])
             streamSSE(
                 model: model,
-                reasoning: "先调用只读环境检测工具，再请求执行一条带审批门槛的示例命令以演示 ToolApprovalCardView。",
+                reasoning: String(localized: "Calling the read-only environment inspection tool first, then requesting an approval-gated sample command to demonstrate ToolApprovalCardView.", bundle: .module),
                 text: "",
                 toolCalls: calls,
                 on: connection
@@ -384,41 +407,57 @@ final class MockLocalServer: @unchecked Sendable {
         let imageSection: String
         if userInfo.imageCount > 0 {
             let kbList = userInfo.imageByteSizes.map { "\(max(1, $0 / 1024)) KB" }.joined(separator: ", ")
-            imageSection = "- **图片附件**：收到 `\(userInfo.imageCount)` 张（经 ImageIO 标准化后大小：\(kbList)）"
+            imageSection = String(localized: "- **Image Attachments**: received `\(userInfo.imageCount)` (normalized via ImageIO: \(kbList))", bundle: .module)
         } else {
-            imageSection = "- **图片附件**：无"
+            imageSection = String(localized: "- **Image Attachments**: None", bundle: .module)
         }
 
         let systemHint = (messages.first?["role"] as? String == "system")
             ? (messages.first?["content"] as? String ?? "")
             : ""
         let hasDynamicInfo = systemHint.contains("Current date:")
-        let reasoning = "正在检查收到的文本完整性（\(charCount) 字符 / \(lineCount) 行）、附件负载（\(userInfo.imageCount) 张图片）以及模型 `\(model)` 配置…"
+        let reasoning = String(localized: "Checking received text integrity (\(charCount) chars / \(lineCount) lines), attachment payload (\(userInfo.imageCount) images), and model `\(model)` configuration…", bundle: .module)
+
+        let receivedHeading = String(localized: "### Message Received (`\(model)`)", bundle: .module)
+        let colCheck = String(localized: "Check", bundle: .module)
+        let colResult = String(localized: "Result", bundle: .module)
+        let rowCharsLabel = String(localized: "Characters / Lines", bundle: .module)
+        let rowCharsValue = String(localized: "`\(charCount)` chars · `\(lineCount)` lines", bundle: .module)
+        let rowImagesLabel = String(localized: "Image Attachments", bundle: .module)
+        let rowDynamicLabel = String(localized: "Runtime System Prompt", bundle: .module)
+        let rowDynamicValue = hasDynamicInfo
+            ? String(localized: "Enabled", bundle: .module)
+            : String(localized: "Disabled (Prompt Cache friendly)", bundle: .module)
+        let rowToolsLabel = String(localized: "Mounted Tools", bundle: .module)
+        let echoHeader = String(localized: "**Original Echo (verify IME sentence commit & `⌘ + Return` multiline newlines):**", bundle: .module)
+        let emptyEchoFallback = String(localized: "> (Empty text, attachments only)", bundle: .module)
+        let codeComment = String(localized: "// Click the top-right buttons to test Insert / Run / Save / Copy code actions", bundle: .module)
+        let footerTip = String(localized: "> Tip: Send a message containing **\"approval\"** or **\"MCP\"** to trigger the inline approval card or local MCP tool call.", bundle: .module)
 
         let reply = """
-        ### 已收到你的消息（`\(model)`）
+        \(receivedHeading)
 
-        | 检查项 | 接收结果 |
+        | \(colCheck) | \(colResult) |
         | :--- | :--- |
-        | 字符数 / 行数 | `\(charCount)` 字符 · `\(lineCount)` 行 |
-        | 图片附件 | `\(userInfo.imageCount)` 张 |
-        | 运行时动态系统信息 | `\(hasDynamicInfo ? "开启" : "关闭（Prompt Cache 友好）")` |
-        | 已挂载工具数 | `\(toolNames.count)` 个 |
+        | \(rowCharsLabel) | \(rowCharsValue) |
+        | \(rowImagesLabel) | `\(userInfo.imageCount)` |
+        | \(rowDynamicLabel) | `\(rowDynamicValue)` |
+        | \(rowToolsLabel) | `\(toolNames.count)` |
 
         \(imageSection)
 
-        **原文回显（用于核对中文输入法整句提交与 `⌘ + 回车` 多行换行）：**
+        \(echoHeader)
 
-        \(quotedLines.isEmpty ? "> (空文本，仅附件)" : quotedLines)
+        \(quotedLines.isEmpty ? emptyEchoFallback : quotedLines)
 
         ```swift
-        // 可点击右上角按钮测试 Insert / Run / Save / Copy 代码块操作
+        \(codeComment)
         let receivedChars = \(charCount)
         let receivedLines = \(lineCount)
         print("AssistantKit Demo OK: \\(receivedChars) chars, \\(receivedLines) lines")
         ```
 
-        > 提示：发送包含 **「审批」** 或 **「MCP」** 的消息，可以分别触发内联审批卡片和本地 MCP 工具调用。
+        \(footerTip)
         """
 
         streamSSE(
@@ -428,6 +467,15 @@ final class MockLocalServer: @unchecked Sendable {
             toolCalls: [],
             on: connection
         )
+    }
+
+    private func encodeJSONArguments(_ object: [String: String]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let string = String(data: data, encoding: .utf8)
+        else {
+            return "{}"
+        }
+        return string
     }
 
     private func extractLatestUserMessage(from messages: [[String: Any]]) -> (text: String, imageCount: Int, imageByteSizes: [Int]) {

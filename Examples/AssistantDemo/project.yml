@@ -1,0 +1,84 @@
+name: AssistantDemo
+options:
+  bundleIdPrefix: com.assistantkit.demo
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+
+packages:
+  AssistantKit:
+    path: ../..
+
+targets:
+  AssistantDemoIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: iOS
+        excludes:
+          - Info.plist
+      - path: Sources/AssistantDemoShared
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: AssistantDemo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSSpeechRecognitionUsageDescription: Used for optional voice dictation in the AssistantKit Demo composer.
+        NSMicrophoneUsageDescription: Used to capture audio when voice dictation is activated in the AssistantKit Demo composer.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.assistantkit.demo.ios
+        PRODUCT_NAME: AssistantDemo
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: "NO"
+        SUPPORTS_MACCATALYST: "NO"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+    dependencies:
+      - package: AssistantKit
+        product: AssistantKit
+      - package: AssistantKit
+        product: AssistantUI
+    scheme: {}
+
+  AssistantDemoMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/AssistantDemo
+      - path: Sources/AssistantDemoShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.assistantkit.demo.mac
+        PRODUCT_NAME: AssistantDemo
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - package: AssistantKit
+        product: AssistantKit
+      - package: AssistantKit
+        product: AssistantUI
+    scheme: {}

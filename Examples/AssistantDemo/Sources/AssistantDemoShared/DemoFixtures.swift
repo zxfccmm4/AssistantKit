@@ -1,12 +1,17 @@
 //
 //  DemoFixtures.swift
-//  AssistantDemo
+//  AssistantDemoShared
 //
 //  Generates real local sample PDFs, EXIF/GPS-tagged high-res images, and large
-//  clipboard logs so every composer & attachment feature can be exercised in one click.
+//  clipboard logs so every composer & attachment feature can be exercised in one
+//  click across macOS, iOS, and iPadOS.
 //
 
+#if os(macOS)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import AssistantKit
 import AssistantUI
 import CoreGraphics
@@ -15,11 +20,11 @@ import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor
-enum DemoFixtures {
+public enum DemoFixtures {
     /// Generates a 2600x1600 JPEG carrying fake GPS + EXIF tags, then passes it
     /// through `AssistantAttachmentBuilder.buildImageAttachment` so you can verify
     /// ImageIO downscaling (<= 2048px), EXIF scrubbing, and 480px preview creation.
-    static func makeSampleHighResEXIFImageAttachment() -> AssistantAttachment? {
+    public static func makeSampleHighResEXIFImageAttachment() -> AssistantAttachment? {
         let width = 2600
         let height = 1600
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -72,7 +77,7 @@ enum DemoFixtures {
     }
 
     /// Generates a real 2-page PDF in the temporary directory for testing PDF text/image import.
-    static func makeSamplePDFFileURL() -> URL? {
+    public static func makeSamplePDFFileURL() -> URL? {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("AssistantKit-Demo-\(UUID().uuidString.prefix(6)).pdf")
         var mediaBox = CGRect(x: 0, y: 0, width: 595, height: 842)
@@ -91,21 +96,8 @@ enum DemoFixtures {
             ctx.setFillColor(accent)
             ctx.fill(CGRect(x: 48, y: 740, width: 499, height: 54))
 
-            NSGraphicsContext.saveGraphicsState()
-            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
-            NSGraphicsContext.current = nsCtx
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.boldSystemFont(ofSize: 22),
-                .foregroundColor: NSColor.white,
-            ]
-            NSString(string: "AssistantKit Demo PDF — Page \(page)")
-                .draw(at: NSPoint(x: 64, y: 754), withAttributes: titleAttrs)
-
-            let bodyAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 14),
-                .foregroundColor: NSColor.darkGray,
-            ]
-            let body = """
+            let titleText = "AssistantKit Demo PDF — Page \(page)"
+            let bodyText = """
             Page \(page) of 2
 
             This PDF was generated locally by AssistantDemo to test:
@@ -113,8 +105,46 @@ enum DemoFixtures {
             2. PDF page-to-image rendering (Convert Pages to Images)
             3. ImageIO downscaling & thumbnail previews
             """
-            NSString(string: body).draw(in: NSRect(x: 48, y: 420, width: 499, height: 280), withAttributes: bodyAttrs)
+
+            #if os(macOS)
+            NSGraphicsContext.saveGraphicsState()
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.current = nsCtx
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.boldSystemFont(ofSize: 22),
+                .foregroundColor: NSColor.white,
+            ]
+            NSString(string: titleText)
+                .draw(at: NSPoint(x: 64, y: 754), withAttributes: titleAttrs)
+
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 14),
+                .foregroundColor: NSColor.darkGray,
+            ]
+            NSString(string: bodyText).draw(in: NSRect(x: 48, y: 420, width: 499, height: 280), withAttributes: bodyAttrs)
             NSGraphicsContext.restoreGraphicsState()
+            #elseif canImport(UIKit)
+            ctx.saveGState()
+            // Flip UIKit text drawing vertically inside PDF bottom-left coordinates.
+            ctx.translateBy(x: 0, y: mediaBox.height)
+            ctx.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(ctx)
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 22),
+                .foregroundColor: UIColor.white,
+            ]
+            NSString(string: titleText)
+                .draw(at: CGPoint(x: 64, y: 64), withAttributes: titleAttrs)
+
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 14),
+                .foregroundColor: UIColor.darkGray,
+            ]
+            NSString(string: bodyText)
+                .draw(in: CGRect(x: 48, y: 136, width: 499, height: 280), withAttributes: bodyAttrs)
+            UIGraphicsPopContext()
+            ctx.restoreGState()
+            #endif
 
             ctx.endPDFPage()
         }
@@ -122,8 +152,8 @@ enum DemoFixtures {
         return url
     }
 
-    /// Generates a ~1,500-character structured log snippet for testing clipboard auto-attachment on ⌘V.
-    static func makeLargeSampleLog() -> String {
+    /// Generates a ~1,500-character structured log snippet for testing clipboard auto-attachment on paste.
+    public static func makeLargeSampleLog() -> String {
         var lines = [
             "=== AssistantKit Demo Diagnostic Log (1,500+ chars) ===",
             "Timestamp: \(ISO8601DateFormatter().string(from: Date()))",

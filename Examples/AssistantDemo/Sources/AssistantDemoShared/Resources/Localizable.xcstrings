@@ -1,0 +1,3202 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "### Message Received (`%@`)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### Message Received (`%@`)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### メッセージを受信しました（`%@`）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 메시지를 수신했습니다 (`%@`)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 已收到你的消息（`%@`）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 已收到你的訊息（`%@`）"
+          }
+        }
+      }
+    },
+    "### Tool Execution Complete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### Tool Execution Complete"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### ツールの実行が完了しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 도구 실행 완료"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 工具执行完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "### 工具執行完成"
+          }
+        }
+      }
+    },
+    "**Original Echo (verify IME sentence commit & `⌘ + Return` multiline newlines):**": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "**Original Echo (verify IME sentence commit & `⌘ + Return` multiline newlines):**"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "**入力テキストのエコー（IME 確定入力と `⌘ + Return` の複数行改行を確認）：**"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "**원문 에코 (입력기 문장 확정 및 `⌘ + Return` 여러 줄 줄바꿈 확인):**"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "**原文回显（用于核对中文输入法整句提交与 `⌘ + 回车` 多行换行）：**"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "**原文回顯（用於核對中文輸入法整句送出與 `⌘ + Return` 多行換行）：**"
+          }
+        }
+      }
+    },
+    "- **Image Attachments**: None": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **Image Attachments**: None"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **画像添付**：なし"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **이미지 첨부**: 없음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **图片附件**：无"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **圖片附件**：無"
+          }
+        }
+      }
+    },
+    "- **Image Attachments**: received `%lld` (normalized via ImageIO: %@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **Image Attachments**: received `%lld` (normalized via ImageIO: %@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **画像添付**：`%lld` 枚受信（ImageIO 正規化後サイズ：%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **이미지 첨부**: `%lld`장 수신 (ImageIO 정규화 크기: %@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **图片附件**：收到 `%lld` 张（经 ImageIO 标准化后大小：%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "- **圖片附件**：收到 `%lld` 張（經 ImageIO 標準化後大小：%@）"
+          }
+        }
+      }
+    },
+    "// Click the top-right buttons to test Insert / Run / Save / Copy code actions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "// Click the top-right buttons to test Insert / Run / Save / Copy code actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "// 右上のボタンから Insert / Run / Save / Copy のコード操作をテストできます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "// 오른쪽 상단 버튼으로 Insert / Run / Save / Copy 코드 작업을 테스트할 수 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "// 可点击右上角按钮测试 Insert / Run / Save / Copy 代码块操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "// 可點擊右上角按鈕測試 Insert / Run / Save / Copy 程式碼區塊操作"
+          }
+        }
+      }
+    },
+    "> (Empty text, attachments only)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> (Empty text, attachments only)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> （テキストなし・添付ファイルのみ）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> (텍스트 없음, 첨부 파일만 포함)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> (空文本，仅附件)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> (空文字，僅附件)"
+          }
+        }
+      }
+    },
+    "> Tip: Send a message containing **\"approval\"** or **\"MCP\"** to trigger the inline approval card or local MCP tool call.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> Tip: Send a message containing **\"approval\"** or **\"MCP\"** to trigger the inline approval card or local MCP tool call."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> ヒント：**「承認」** または **「MCP」** を含むメッセージを送信すると、インライン承認カードやローカル MCP ツール呼び出しを試せます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> 팁: **\"승인\"** 또는 **\"MCP\"**가 포함된 메시지를 보내면 인라인 승인 카드 또는 로컬 MCP 도구 호출을 테스트할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> 提示：发送包含 **「审批」** 或 **「MCP」** 的消息，可以分别触发内联审批卡片和本地 MCP 工具调用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "> 提示：傳送包含 **「審批」** 或 **「MCP」** 的訊息，可以分別觸發內嵌審批卡片與本機 MCP 工具呼叫。"
+          }
+        }
+      }
+    },
+    "Accent Color": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accent Color"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセントカラー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "강조 색상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题强调色"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主題強調色"
+          }
+        }
+      }
+    },
+    "Attach Sample EXIF Photo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach Sample EXIF Photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル EXIF 写真を添付"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "샘플 EXIF 사진 첨부"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加示例 EXIF 图片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加範例 EXIF 圖片"
+          }
+        }
+      }
+    },
+    "Attach Sample PDF (Images)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach Sample PDF (Images)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル PDF を添付（画像）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "샘플 PDF 첨부 (이미지)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加示例 PDF（转图片）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加範例 PDF（轉圖片）"
+          }
+        }
+      }
+    },
+    "Attach Sample PDF (Text)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach Sample PDF (Text)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル PDF を添付（テキスト）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "샘플 PDF 첨부 (텍스트)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加示例 PDF（提取文本）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加範例 PDF（擷取文字）"
+          }
+        }
+      }
+    },
+    "Attachments & Vision Tests": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments & Vision Tests"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添付ファイルとビジョン機能のテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "첨부 파일 및 비전 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附件与视觉能力测试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附件與視覺能力測試"
+          }
+        }
+      }
+    },
+    "Built-in local Mock SSE + MCP server (port %lld) — try every feature with zero API keys": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in local Mock SSE + MCP server (port %lld) — try every feature with zero API keys"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル Mock SSE + MCP サーバー内蔵（ポート %lld）— API キー不要で全機能を体験できます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 Mock SSE + MCP 서버 내장(포트 %lld) — API 키 없이 모든 기능을 체험할 수 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置本地 Mock SSE + MCP 服务（端口 %lld），无需 API Key 即可体验全部功能"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內建本機 Mock SSE + MCP 服務（連接埠 %lld），無需 API Key 即可體驗全部功能"
+          }
+        }
+      }
+    },
+    "Built-in read-only & approval-gated demo tools": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in read-only & approval-gated demo tools"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り専用および承認制の組み込みデモツール"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기 전용 및 승인 필요 내장 데모 도구"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置只读与需审批的 Demo 示例工具"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內建唯讀與需審批的 Demo 範例工具"
+          }
+        }
+      }
+    },
+    "Calling the read-only environment inspection tool first, then requesting an approval-gated sample command to demonstrate ToolApprovalCardView.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calling the read-only environment inspection tool first, then requesting an approval-gated sample command to demonstrate ToolApprovalCardView."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まず読み取り専用の環境確認ツールを実行し、続いて ToolApprovalCardView のデモとして承認が必要なサンプルコマンドの実行をリクエストします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 읽기 전용 환경 확인 도구를 호출한 다음 ToolApprovalCardView 시연을 위해 승인이 필요한 샘플 명령 실행을 요청합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先调用只读环境检测工具，再请求执行一条带审批门槛的示例命令以演示 ToolApprovalCardView。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先呼叫唯讀環境檢測工具，再請求執行一條帶審批門檻的範例指令以展示 ToolApprovalCardView。"
+          }
+        }
+      }
+    },
+    "Characters / Lines": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Characters / Lines"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字数 / 行数"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문자 수 / 줄 수"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字符数 / 行数"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字元數 / 行數"
+          }
+        }
+      }
+    },
+    "Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話"
+          }
+        }
+      }
+    },
+    "Check": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認項目"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확인 항목"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查項目"
+          }
+        }
+      }
+    },
+    "Checking received text integrity (%lld chars / %lld lines), attachment payload (%lld images), and model `%@` configuration…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking received text integrity (%lld chars / %lld lines), attachment payload (%lld images), and model `%@` configuration…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受信テキストの整合性（%lld 文字 / %lld 行）、添付データ（画像 %lld 枚）、およびモデル `%@` 設定を確認中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수신된 텍스트 무결성(%lld자 / %lld줄), 첨부 데이터(이미지 %lld장), 모델 `%@` 구성을 확인하는 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查收到的文本完整性（%lld 字符 / %lld 行）、附件负载（%lld 张图片）以及模型 `%@` 配置…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查收到的文字完整性（%lld 字元 / %lld 行）、附件內容（%lld 張圖片）以及模型 `%@` 設定…"
+          }
+        }
+      }
+    },
+    "Clear All Demo Conversations": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear All Demo Conversations"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのデモ会話を消去"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 데모 대화 지우기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空全部 Demo 会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除全部 Demo 對話"
+          }
+        }
+      }
+    },
+    "Command looks destructive or privileged": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command looks destructive or privileged"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "破壊的または特権が必要なコマンドの可能性があります"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파괴적이거나 관리자 권한이 필요한 명령으로 보입니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该命令可能具有破坏性或需要管理员权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該指令可能具有破壞性或需要管理員權限"
+          }
+        }
+      }
+    },
+    "Compact half-sheet AssistantIOSCopilotSheet with live context attachment support.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact half-sheet AssistantIOSCopilotSheet with live context attachment support."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンテキストの即時添付に対応したコンパクトなハーフシート AssistantIOSCopilotSheet。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실시간 컨텍스트 첨부를 지원하는 컴팩트 하프 시트 AssistantIOSCopilotSheet입니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紧凑半屏 AssistantIOSCopilotSheet，支持一键附加实时上下文。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "精簡半屏 AssistantIOSCopilotSheet，支援一鍵附加即時上下文。"
+          }
+        }
+      }
+    },
+    "Copied %lld-character log to clipboard — paste in the composer to test auto file attachment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied %lld-character log to clipboard — paste in the composer to test auto file attachment"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 文字のログをクリップボードにコピーしました — 入力欄にペーストして自動ファイル添付を試せます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld자 로그를 클립보드에 복사했습니다 — 입력창에 붙여넣어 자동 파일 첨부를 테스트하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制 %lld 字符日志到剪贴板 — 在输入框粘贴即可测试大文本自动转文件附件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製 %lld 字元日誌到剪貼簿 — 在輸入框貼上即可測試長文字自動轉檔案附件"
+          }
+        }
+      }
+    },
+    "Copied %lld-character log to clipboard — press ⌘V in the composer to test auto file attachment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied %lld-character log to clipboard — press ⌘V in the composer to test auto file attachment"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 文字のログをクリップボードにコピーしました — 入力欄で ⌘V を押すと自動ファイル添付をテストできます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld자 로그를 클립보드에 복사했습니다 — 입력창에서 ⌘V를 눌러 자동 파일 첨부를 테스트하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制 %lld 字符日志到剪贴板 — 点击输入框按 ⌘V 即可测试大文本自动转文件附件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製 %lld 字元日誌到剪貼簿 — 點擊輸入框按 ⌘V 即可測試長文字自動轉檔案附件"
+          }
+        }
+      }
+    },
+    "Copy 1500-Char Log to Clipboard (Paste Auto-Attach)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy 1500-Char Log to Clipboard (Paste Auto-Attach)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1500文字のログをコピー（ペースト自動添付テスト）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1500자 로그 복사 (붙여넣기 자동 첨부 테스트)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 1500 字日志到剪贴板（测试粘贴转附件）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製 1500 字日誌到剪貼簿（測試貼上轉附件）"
+          }
+        }
+      }
+    },
+    "Copy 1500-Char Log to Clipboard (Test ⌘V Auto-Attach)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy 1500-Char Log to Clipboard (Test ⌘V Auto-Attach)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1500文字のログをコピー（⌘V 自動添付テスト）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1500자 로그 복사 (⌘V 자동 첨부 테스트)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 1500 字日志到剪贴板（测 ⌘V 转附件）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製 1500 字日誌到剪貼簿（測 ⌘V 轉附件）"
+          }
+        }
+      }
+    },
+    "Demo Checklist": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo Checklist"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモチェックリスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 체크리스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 检查清单"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 檢查清單"
+          }
+        }
+      }
+    },
+    "Demo Lab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo Lab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモラボ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 실험실"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 实验室"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 實驗室"
+          }
+        }
+      }
+    },
+    "Demo Tools": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo Tools"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモツール"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 도구"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 工具"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo 工具"
+          }
+        }
+      }
+    },
+    "Demonstrate inline risk approval card (Allow Once / Allow 1 Hour / Deny)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demonstrate inline risk approval card (Allow Once / Allow 1 Hour / Deny)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インラインリスク承認カードをデモ表示（1回許可 / 1時間許可 / 拒否）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인라인 위험 승인 카드 시연 (한 번 허용 / 1시간 허용 / 거부)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "演示内联风险审批卡片（Allow Once / Allow 1 Hour / Deny）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展示內嵌風險審批卡片（Allow Once / Allow 1 Hour / Deny）"
+          }
+        }
+      }
+    },
+    "Detected an MCP / server time query; invoking connected local MCP tool `%@`.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected an MCP / server time query; invoking connected local MCP tool `%@`."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP / サーバー時刻の問い合わせを検出しました。接続済みのローカル MCP ツール `%@` を呼び出します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP / 서버 시간 요청을 감지했습니다. 연결된 로컬 MCP 도구 `%@`을(를) 호출합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到你询问 MCP / 服务器时间，准备调用已连接的本地 MCP 工具 `%@`。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "偵測到你詢問 MCP / 伺服器時間，準備呼叫已連線的本機 MCP 工具 `%@`。"
+          }
+        }
+      }
+    },
+    "Disabled (Prompt Cache friendly)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled (Prompt Cache friendly)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ（Prompt Cache 最適化）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "꺼짐 (Prompt Cache 친화적)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭（Prompt Cache 友好）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉（Prompt Cache 友善）"
+          }
+        }
+      }
+    },
+    "Emerald": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emerald"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エメラルド"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에메랄드"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翡翠绿"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翡翠綠"
+          }
+        }
+      }
+    },
+    "Enabled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "켜짐"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟"
+          }
+        }
+      }
+    },
+    "Generate & Attach 2600px EXIF Photo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generate & Attach 2600px EXIF Photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2600px EXIF 写真を生成して添付"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2600px EXIF 사진 생성 및 첨부"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生成并附加 2600px EXIF 大图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "產生並附加 2600px EXIF 大圖"
+          }
+        }
+      }
+    },
+    "Generate Sample PDF & Reveal in Finder (Drag Test)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generate Sample PDF & Reveal in Finder (Drag Test)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル PDF を生成して Finder で表示（ドラッグテスト）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "샘플 PDF 생성 및 Finder에서 보기 (드래그 테스트)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生成示例 PDF 并在 Finder 打开（拖入测试）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "產生範例 PDF 並在 Finder 顯示（拖放測試）"
+          }
+        }
+      }
+    },
+    "Generated 2-page sample PDF and extracted text attachment (you can also drag %@ to test the import dialog)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generated 2-page sample PDF and extracted text attachment (you can also drag %@ to test the import dialog)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2ページのサンプル PDF を生成してテキストを添付しました（%@ をドラッグして読み込みダイアログも試せます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2페이지 샘플 PDF를 생성하고 텍스트 첨부로 추출했습니다 (%@을(를) 드래그해 가져오기 대화상자도 테스트할 수 있습니다)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已生成示例 2 页 PDF 并提取文本附件（也可拖拽 %@ 测试双模式弹窗）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已產生範例 2 頁 PDF 並擷取文字附件（也可拖曳 %@ 測試雙模式彈窗）"
+          }
+        }
+      }
+    },
+    "Generated 2600×1600 GPS/EXIF photo and normalized via ImageIO to %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generated 2600×1600 GPS/EXIF photo and normalized via ImageIO to %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2600×1600 の GPS/EXIF 付き画像を生成し、ImageIO で %@ に正規化しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2600×1600 GPS/EXIF 원본 이미지를 생성해 ImageIO로 %@(으)로 정규화했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已生成 2600×1600 带 GPS/EXIF 原图并经 ImageIO 标准化为 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已產生 2600×1600 含 GPS/EXIF 原圖並經 ImageIO 標準化為 %@"
+          }
+        }
+      }
+    },
+    "Haptic Strength": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haptic Strength"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触覚の強さ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "햅틱 강도"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触感强度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "觸覺強度"
+          }
+        }
+      }
+    },
+    "Here is the summary from the tool calls above:": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Here is the summary from the tool calls above:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先ほどのツール呼び出し結果の概要です："
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "방금 실행한 도구 호출 결과 요약입니다:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下是刚才工具调用的返回摘要："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下是剛才工具呼叫的回傳摘要："
+          }
+        }
+      }
+    },
+    "Image Attachments": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image Attachments"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像添付"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지 첨부"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片附件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片附件"
+          }
+        }
+      }
+    },
+    "Indigo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indigo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インディゴ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인디고"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "靛蓝紫"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "靛藍紫"
+          }
+        }
+      }
+    },
+    "Insert Command callback placed code into the composer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Command callback placed code into the composer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Command コールバックによりコードを入力欄へ挿入しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Command 콜백으로 코드를 입력창에 삽입했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Command 回调已将代码填入输入框"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Command 回呼已將程式碼填入輸入框"
+          }
+        }
+      }
+    },
+    "Inspect Demo Environment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspect Demo Environment"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモ環境を確認"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 환경 확인"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查 Demo 环境"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查 Demo 環境"
+          }
+        }
+      }
+    },
+    "Inspecting environment…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspecting environment…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "環境を確認中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "환경 확인 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查运行环境…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查執行環境…"
+          }
+        }
+      }
+    },
+    "Line 1: Test full sentence input submission\nLine 2: Confirm the input clears after sending without truncating leading characters": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line 1: Test full sentence input submission\nLine 2: Confirm the input clears after sending without truncating leading characters"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行目：日本語入力の確定送信をテスト\n2行目：送信後に入力欄がクリアされ、先頭文字が欠けないことを確認"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1행: 한글 문장 입력 전송 테스트\n2행: 전송 후 입력창이 비워지고 앞 글자가 잘리지 않는지 확인"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第一行：测试中文完整句子提交\n第二行：确认发送后输入框已清空，且不会截断前两个字"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第一行：測試中文完整句子送出\n第二行：確認傳送後輸入框已清空，且不會截斷前兩個字"
+          }
+        }
+      }
+    },
+    "Local mock server runs on 127.0.0.1:%lld — zero API keys needed. You can also add real providers in Settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local mock server runs on 127.0.0.1:%lld — zero API keys needed. You can also add real providers in Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル Mock サーバーが 127.0.0.1:%lld で稼働中 — API キー不要で試せます。設定から実際のプロバイダも追加できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 Mock 서버가 127.0.0.1:%lld에서 실행 중입니다 — API 키 없이 체험할 수 있으며 설정에서 실제 제공자도 추가할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 Mock 服务运行于 127.0.0.1:%lld — 无需 API 密钥即可体验，也可在设置中添加真实服务商。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機 Mock 服務執行於 127.0.0.1:%lld — 無需 API 金鑰即可體驗，也可在設定中新增真實服務商。"
+          }
+        }
+      }
+    },
+    "Mock OpenAI SSE & MCP server running on 127.0.0.1:%lld. Switch back to Chat to inspect messages or use the floating accessory bar below.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mock OpenAI SSE & MCP server running on 127.0.0.1:%lld. Switch back to Chat to inspect messages or use the floating accessory bar below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル Mock OpenAI SSE・MCP サーバーが 127.0.0.1:%lld で稼働中です。「チャット」へ戻るか下のフローティングバーからすぐに入力できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 Mock OpenAI SSE 및 MCP 서버가 127.0.0.1:%lld에서 실행 중입니다. '대화' 탭으로 돌아가거나 아래 플로팅 바를 사용해 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 Mock OpenAI SSE 与 MCP 服务运行于 127.0.0.1:%lld。切回「对话」查看消息，或体验底部的悬浮助手条。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機 Mock OpenAI SSE 與 MCP 服務執行於 127.0.0.1:%lld。切回「對話」檢視訊息，或體驗底部的懸浮助手列。"
+          }
+        }
+      }
+    },
+    "Mounted Tools": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mounted Tools"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録ツール数"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결된 도구 수"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已挂载工具数"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已掛載工具數"
+          }
+        }
+      }
+    },
+    "Open Half-Sheet Copilot": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Half-Sheet Copilot"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハーフシート Copilot を開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하프 시트 Copilot 열기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开半屏助手 (Copilot Sheet)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟半屏助手 (Copilot Sheet)"
+          }
+        }
+      }
+    },
+    "Orange": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orange"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オレンジ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오렌지"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活力橙"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活力橙"
+          }
+        }
+      }
+    },
+    "Please call the local MCP tool to check the current server time": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please call the local MCP tool to check the current server time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル MCP ツールを呼び出して現在のサーバー時刻を確認してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 MCP 도구를 호출해 현재 서버 시간을 확인해 주세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请调用本地 MCP 工具查询当前服务器时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請呼叫本機 MCP 工具查詢目前伺服器時間"
+          }
+        }
+      }
+    },
+    "Please demonstrate a read-only tool followed by an approval-gated command (trigger approval)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please demonstrate a read-only tool followed by an approval-gated command (trigger approval)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り専用ツールと承認カード付きのコマンド実行をデモしてください（承認をトリガー）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기 전용 도구와 위험 승인 카드가 표시되는 명령 실행을 시연해 주세요 (승인 트리거)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请演示只读工具与带风险审批卡片的命令执行（触发审批）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請展示唯讀工具與帶風險審批卡片的指令執行（觸發審批）"
+          }
+        }
+      }
+    },
+    "Please output a sample reply with a Markdown table and a Swift code block so I can test Copy as Image and code block actions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please output a sample reply with a Markdown table and a Swift code block so I can test Copy as Image and code block actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「画像としてコピー」とコードブロック操作をテストできるよう、Markdown の表と Swift コードブロックを含むサンプル返信を出力してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지로 복사 및 코드 블록 버튼을 테스트할 수 있도록 Markdown 표와 Swift 코드 블록이 포함된 샘플 답변을 출력해 주세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输出一段带表格和 Swift 代码块的示例回复，方便我测试复制为图片和代码块按钮"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請輸出一段帶表格與 Swift 程式碼區塊的範例回覆，方便我測試複製為圖片和程式碼區塊按鈕"
+          }
+        }
+      }
+    },
+    "Providers & Haptic Settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Providers & Haptic Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロバイダと触覚設定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제공자 및 햅틱 설정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务商与触感反馈设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服務商與觸覺回饋設定"
+          }
+        }
+      }
+    },
+    "Query local Demo MCP server time and host status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Query local Demo MCP server time and host status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル Demo MCP サーバーの時刻とホスト状態を取得"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 Demo MCP 서버 시간 및 호스트 상태 조회"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查询本地 Demo MCP 服务器时间与主机状态"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查詢本機 Demo MCP 伺服器時間與主機狀態"
+          }
+        }
+      }
+    },
+    "Query server time via the zero-dependency JSON-RPC 2.0 MCP client": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Query server time via the zero-dependency JSON-RPC 2.0 MCP client"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "依存ゼロの JSON-RPC 2.0 MCP クライアントでサーバー時刻を取得"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "의존성 없는 JSON-RPC 2.0 MCP 클라이언트로 서버 시간 조회"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过零依赖 JSON-RPC 2.0 MCP 客户端查询服务器时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透過零相依 JSON-RPC 2.0 MCP 用戶端查詢伺服器時間"
+          }
+        }
+      }
+    },
+    "Quick verification checklist for AssistantKit features": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick verification checklist for AssistantKit features"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AssistantKit の主要機能を素早く確認するためのチェックリスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AssistantKit의 주요 기능을 빠르게 점검하기 위한 체크리스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于快速验证 AssistantKit 各项核心能力的检查清单"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於快速驗證 AssistantKit 各項核心能力的檢查清單"
+          }
+        }
+      }
+    },
+    "Read current Demo runtime environment details first": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read current Demo runtime environment details first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まず現在のデモ実行環境情報を取得"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 현재 데모 실행 환경 정보 읽기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先读取当前 Demo 运行环境信息"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先讀取目前 Demo 執行環境資訊"
+          }
+        }
+      }
+    },
+    "Received tool results; preparing a structured summary with executable verification steps…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Received tool results; preparing a structured summary with executable verification steps…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツールの実行結果を受信しました。構造化された概要と確認コマンドを整理しています…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도구 실행 결과를 수신했습니다. 구조화된 요약과 검증 명령을 정리하고 있습니다…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拿到工具返回结果，正在整理结构化摘要并附上可执行验证步骤…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取得工具回傳結果，正在整理結構化摘要並附上可執行驗證步驟…"
+          }
+        }
+      }
+    },
+    "Render tables & code blocks, then test Copy as Image and code actions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Render tables & code blocks, then test Copy as Image and code actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表やコードブロックを描画し、「画像としてコピー」とコード操作をテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표와 코드 블록을 렌더링하고 '이미지로 복사' 및 코드 동작 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渲染表格/代码块，右键可测「复制为图片」与代码动作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渲染表格/程式碼區塊，右鍵可測「複製為圖片」與程式碼動作"
+          }
+        }
+      }
+    },
+    "Rendered sample PDF pages into %lld image attachments": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rendered sample PDF pages into %lld image attachments"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル PDF を %lld 枚の画像添付としてレンダリングしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "샘플 PDF 페이지를 %lld장의 이미지 첨부로 렌더링했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将示例 PDF 逐页渲染为 %lld 张图片附件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已將範例 PDF 逐頁渲染為 %lld 張圖片附件"
+          }
+        }
+      }
+    },
+    "Reset all Demo conversations": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset all Demo conversations"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのデモ会話をリセットしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 데모 대화를 초기화했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重置所有 Demo 会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重設所有 Demo 對話"
+          }
+        }
+      }
+    },
+    "Result": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Result"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結果"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "결과"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收结果"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收結果"
+          }
+        }
+      }
+    },
+    "Revealed sample PDF in Finder — drag it into the composer to test the import dialog": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revealed sample PDF in Finder — drag it into the composer to test the import dialog"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サンプル PDF を Finder で表示しました — 入力欄へドラッグして読み込みダイアログを試せます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder에서 샘플 PDF를 표시했습니다 — 입력창으로 드래그해 가져오기 대화상자를 테스트하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Finder 定位示例 PDF，可直接拖入输入框测试导入弹窗"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Finder 顯示範例 PDF，可直接拖入輸入框測試匯入彈窗"
+          }
+        }
+      }
+    },
+    "Run Command callback triggered: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command callback triggered: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command コールバックを実行：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command 콜백 실행됨: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command 回调触发：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command 回呼觸發：%@"
+          }
+        }
+      }
+    },
+    "Run Demo Command": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Demo Command"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモコマンドを実行"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 명령 실행"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行 Demo 命令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行 Demo 指令"
+          }
+        }
+      }
+    },
+    "Run a read-only tool first, then trigger Allow Once / 1h / Deny approval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run a read-only tool first, then trigger Allow Once / 1h / Deny approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り専用ツールの後に 1回許可 / 1時間 / 拒否 の承認をテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기 전용 도구 실행 후 한 번 허용 / 1시간 / 거부 승인 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先运行只读工具，再触发 Allow Once / 1h / Deny 审批"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先執行唯讀工具，再觸發 Allow Once / 1h / Deny 審批"
+          }
+        }
+      }
+    },
+    "Running command…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running command…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コマンドを実行中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "명령 실행 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在运行命令…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在執行指令…"
+          }
+        }
+      }
+    },
+    "Runs a demo command after confirmation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs a demo command after confirmation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認後にデモコマンドを実行します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확인 후 데모 명령을 실행합니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认后运行一条示例命令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認後執行一條範例指令"
+          }
+        }
+      }
+    },
+    "Runtime System Prompt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runtime System Prompt"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランタイムシステムプロンプト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "런타임 시스템 프롬프트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行时动态系统信息"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行期動態系統資訊"
+          }
+        }
+      }
+    },
+    "Save Snippet callback triggered (%@ · %lld chars)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Snippet callback triggered (%@ · %lld chars)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Snippet コールバックを実行（%@ · %lld 文字）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Snippet 콜백 실행됨 (%@ · %lld자)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Snippet 回调触发（%@ · %lld 字符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Snippet 回呼觸發（%@ · %lld 字元）"
+          }
+        }
+      }
+    },
+    "Send Shortcut & Workflows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Shortcut & Workflows"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信ショートカットとワークフロー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 단축키 및 워크플로"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送键与工作流"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送鍵與工作流程"
+          }
+        }
+      }
+    },
+    "Send shortcut switched to: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send shortcut switched to: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信ショートカットを切り替えました：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 단축키가 다음으로 변경됨: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送快捷键已切换为：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送快捷鍵已切換為：%@"
+          }
+        }
+      }
+    },
+    "Share / Export 2-Page Sample PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share / Export 2-Page Sample PDF"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2ページのサンプル PDF を共有 / 書き出し"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2페이지 샘플 PDF 공유 / 내보내기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享 / 导出 2 页示例 PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享 / 匯出 2 頁範例 PDF"
+          }
+        }
+      }
+    },
+    "Switch to Frosted Glass Surface": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Frosted Glass Surface"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frosted ガラス質感に切り替え"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frosted 반투명 유리 스타일로 전환"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到 Frosted 毛玻璃质感"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換至 Frosted 毛玻璃質感"
+          }
+        }
+      }
+    },
+    "Switch to Standard Card Surface": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Standard Card Surface"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard カード質感に切り替え"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard 카드 스타일로 전환"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到 Standard 卡片质感"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換至 Standard 卡片質感"
+          }
+        }
+      }
+    },
+    "Switch to Text-Only Model (Test VisualInputHintBar)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Text-Only Model (Test VisualInputHintBar)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキスト専用モデルに切り替え（VisualInputHintBar テスト）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 전용 모델로 전환 (VisualInputHintBar 테스트)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到纯文本模型（测 VisualInputHintBar）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換至純文字模型（測 VisualInputHintBar）"
+          }
+        }
+      }
+    },
+    "Switch to Vision Model (Demo Vision)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Vision Model (Demo Vision)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビジョンモデルに切り替え (Demo Vision)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비전 모델로 전환 (Demo Vision)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到视觉模型 (Demo Vision)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換至視覺模型 (Demo Vision)"
+          }
+        }
+      }
+    },
+    "Switched to text-only Mock model (attaching an image will show the visual guard banner)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to text-only Mock model (attaching an image will show the visual guard banner)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキスト専用 Mock モデルに切り替えました（画像を添付すると非対応バナーが表示されます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 전용 Mock 모델로 전환했습니다 (이미지를 첨부하면 시각 입력 제한 배너가 표시됩니다)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换到纯文本 Mock 模型（附带图片将显示视觉拦截提示条）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切換至純文字 Mock 模型（附加圖片將顯示視覺攔截提示列）"
+          }
+        }
+      }
+    },
+    "Switched to vision-capable Mock model": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to vision-capable Mock model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビジョン対応 Mock モデルに切り替えました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비전 지원 Mock 모델로 전환했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换到支持视觉的 Mock 模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切換至支援視覺的 Mock 模型"
+          }
+        }
+      }
+    },
+    "Test IME, Multiline & Echo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test IME, Multiline & Echo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IME 入力・複数行・エコーをテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "입력기·여러 줄·에코 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试输入法、多行与回显"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測試輸入法、多行與回顯"
+          }
+        }
+      }
+    },
+    "Test Inline Tool Approval Card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Inline Tool Approval Card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インラインツール承認カードをテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인라인 도구 승인 카드 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试内联工具审批卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測試內嵌工具審批卡片"
+          }
+        }
+      }
+    },
+    "Test Local MCP Tool Call": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Local MCP Tool Call"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル MCP ツール呼び出しをテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 MCP 도구 호출 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试本地 MCP 工具调用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測試本機 MCP 工具呼叫"
+          }
+        }
+      }
+    },
+    "Test Markdown & Image Export": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Markdown & Image Export"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown と画像書き出しをテスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown 및 이미지 내보내기 테스트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试 Markdown 与长图导出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測試 Markdown 與圖片匯出"
+          }
+        }
+      }
+    },
+    "Theme Preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theme Preview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマプレビュー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "테마 미리보기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主題預覽"
+          }
+        }
+      }
+    },
+    "Toggle Send Key (Current: %@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Send Key (Current: %@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信キーを切り替え（現在：%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 키 전환 (현재: %@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换发送键（当前：%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換傳送鍵（目前：%@）"
+          }
+        }
+      }
+    },
+    "Trigger Local MCP Tool": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trigger Local MCP Tool"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル MCP ツールを実行"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 MCP 도구 실행"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键触发本地 MCP 工具"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一鍵觸發本機 MCP 工具"
+          }
+        }
+      }
+    },
+    "Trigger Tool Approval Card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trigger Tool Approval Card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツール承認カードをテスト表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도구 승인 카드 트리거"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键触发工具审批卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一鍵觸發工具審批卡片"
+          }
+        }
+      }
+    },
+    "Verify composer clear-after-send, CJK sentence commit, and ⌘+Return newline": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify composer clear-after-send, CJK sentence commit, and ⌘+Return newline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信後の入力クリア、IME 確定送信、⌘+Return 改行を検証"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 후 입력 초기화, 한글 문장 확정 및 ⌘+Return 줄바꿈 확인"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证发送后清空、中文整句提交与 ⌘+回车 换行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "驗證傳送後清空、中文整句送出與 ⌘+Return 換行"
+          }
+        }
+      }
+    },
+    "Workflows & Sheets": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workflows & Sheets"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークフローとシート"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크플로 및 시트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作流与弹窗页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作流程與彈窗頁面"
+          }
+        }
+      }
+    },
+    "You can test **Copy as Image / View Raw / Rewrite / Fork** in the message context menu, or use the quick action buttons on the code block below:": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can test **Copy as Image / View Raw / Rewrite / Fork** in the message context menu, or use the quick action buttons on the code block below:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信のコンテキストメニューから **画像としてコピー / 生データ表示 / 書き換え / 分岐** を試すか、下のコードブロックのアクションボタンを使用できます："
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메시지 컨텍스트 메뉴에서 **이미지로 복사 / 원문 보기 / 다시 쓰기 / 분기**를 테스트하거나 아래 코드 블록의 빠른 작업 버튼을 사용해 보세요:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以继续测试右键回复菜单的 **复制为图片 / View Raw / Rewrite / Fork**，或使用下方代码块的快捷按钮："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以繼續測試右鍵回覆選單的 **複製為圖片 / View Raw / Rewrite / Fork**，或使用下方程式碼區塊的快捷按鈕："
+          }
+        }
+      }
+    },
+    "`%lld` chars · `%lld` lines": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`%lld` chars · `%lld` lines"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`%lld` 文字 · `%lld` 行"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`%lld`자 · `%lld`줄"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`%lld` 字符 · `%lld` 行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`%lld` 字元 · `%lld` 行"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

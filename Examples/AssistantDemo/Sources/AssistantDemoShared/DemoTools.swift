@@ -1,6 +1,6 @@
 //
 //  DemoTools.swift
-//  AssistantDemo
+//  AssistantDemoShared
 //
 //  Sample `AssistantTool` implementations demonstrating both read-only tools
 //  and approval-gated command tools with risk assessment.
@@ -11,8 +11,8 @@ import Foundation
 
 final class DemoInspectEnvTool: AssistantTool, @unchecked Sendable {
     let functionName = "demo_inspect_env"
-    let displayName = "Inspect Demo Environment"
-    let activeStatusText = "Inspecting environment…"
+    let displayName = String(localized: "Inspect Demo Environment", bundle: .module)
+    let activeStatusText = String(localized: "Inspecting environment…", bundle: .module)
     let systemImage = "info.circle"
     let groupID = "demo"
     let access: AssistantToolAccess = .readOnly
@@ -20,7 +20,7 @@ final class DemoInspectEnvTool: AssistantTool, @unchecked Sendable {
 
     let schema = LLMToolSchema(
         name: "demo_inspect_env",
-        description: "Return basic macOS runtime and host information for Demo verification.",
+        description: "Return basic runtime and host information for Demo verification.",
         inputSchema: [
             "type": "object",
             "properties": [:],
@@ -32,20 +32,31 @@ final class DemoInspectEnvTool: AssistantTool, @unchecked Sendable {
         context _: AssistantToolContext
     ) async throws -> AssistantToolOutput {
         let info = ProcessInfo.processInfo
+        #if os(macOS)
+        let platformName = "macOS"
+        #elseif os(iOS)
+        let platformName = "iOS / iPadOS"
+        #else
+        let platformName = "Apple"
+        #endif
         let text = """
+        Platform: \(platformName)
         Host: \(info.hostName)
         OS: \(info.operatingSystemVersionString)
         CPUs: \(info.activeProcessorCount)
         Memory: \(ByteCountFormatter.string(fromByteCount: Int64(info.physicalMemory), countStyle: .memory))
         """
-        return AssistantToolOutput(text: text)
+        return AssistantToolOutput(
+            text: text,
+            references: ["https://github.com/zxfccmm4/AssistantKit"]
+        )
     }
 }
 
 final class DemoRunCommandTool: AssistantTool, @unchecked Sendable {
     let functionName = "demo_run_command"
-    let displayName = "Run Demo Command"
-    let activeStatusText = "Running command…"
+    let displayName = String(localized: "Run Demo Command", bundle: .module)
+    let activeStatusText = String(localized: "Running command…", bundle: .module)
     let systemImage = "terminal"
     let groupID = "demo"
     let access: AssistantToolAccess = .approvalGated
@@ -69,9 +80,15 @@ final class DemoRunCommandTool: AssistantTool, @unchecked Sendable {
     func riskAssessment(for arguments: AssistantToolArguments) -> AssistantRiskAssessment {
         let cmd = arguments.decodedJSONValue()["command"]?.string ?? ""
         if cmd.contains("rm ") || cmd.contains("sudo") {
-            return AssistantRiskAssessment(level: .destructive, reasons: ["Command looks destructive or privileged"])
+            return AssistantRiskAssessment(
+                level: .destructive,
+                reasons: [String(localized: "Command looks destructive or privileged", bundle: .module)]
+            )
         }
-        return AssistantRiskAssessment(level: .modify, reasons: ["Runs a demo command after confirmation"])
+        return AssistantRiskAssessment(
+            level: .modify,
+            reasons: [String(localized: "Runs a demo command after confirmation", bundle: .module)]
+        )
     }
 
     func execute(
@@ -100,9 +117,16 @@ final class DemoRunCommandTool: AssistantTool, @unchecked Sendable {
         }
 
         try await Task.sleep(for: .milliseconds(350))
+        #if os(macOS)
+        let productName = "macOS"
+        #elseif os(iOS)
+        let productName = "iOS"
+        #else
+        let productName = "AppleOS"
+        #endif
         let simulatedOutput = """
         $ \(command)
-        ProductName:        macOS
+        ProductName:        \(productName)
         BuildVersion:       DemoSimulated
         Status:             OK (approved & executed in sandboxed Demo mode)
         """
