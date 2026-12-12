@@ -1731,42 +1731,7 @@ public struct AssistantIOSModelPickerSheet: View {
 
                 // Cross-provider Pinned Favorites Section
                 if !pinnedEntries.isEmpty {
-                    Section(String(localized: "Pinned", bundle: .module)) {
-                        ForEach(pinnedEntries) { entry in
-                            let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: entry.provider.id)?.model ?? entry.provider.model
-                            let selected = activeSelection == .custom(providerId: entry.provider.id) && activeModel == entry.info.id
-                            let subtitle = entry.info.vendorPrefix.map { "\(entry.provider.name) · \($0)" } ?? entry.provider.name
-
-                            Button {
-                                AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
-                                assistant.setActiveConversationModel(entry.info.id, for: entry.provider.id)
-                                dismiss()
-                            } label: {
-                                AIModelRowContent(
-                                    info: entry.info,
-                                    subtitle: subtitle,
-                                    showsVendorAvatar: entry.info.vendor.brandKind != nil,
-                                    isSelected: selected
-                                ) {
-                                    AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-                                    assistant.providerStore.togglePinnedModel(entry.info.id, for: entry.provider.id)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .leading) {
-                                Button {
-                                    AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-                                    assistant.providerStore.togglePinnedModel(entry.info.id, for: entry.provider.id)
-                                } label: {
-                                    Label(
-                                        String(localized: "Unpin", bundle: .module),
-                                        systemImage: "star.slash"
-                                    )
-                                }
-                                .tint(.orange)
-                            }
-                        }
-                    }
+                    pinnedModelsSection
                 }
 
                 if !hasAnyVisibleModels {
@@ -1785,134 +1750,12 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
 
                 if showsAppleSection {
-                    Section(String(localized: "Apple Intelligence", bundle: .module)) {
-                        Button {
-                            AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
-                            assistant.setActiveConversationProvider(.appleIntelligence)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 10) {
-                                AIProviderBadgeView(source: .appleIntelligence, badgeSize: .compact, isDimmed: !assistant.providerStore.isAppleIntelligenceReady)
-                                Text(String(localized: "On-Device Model", bundle: .module))
-                                    .foregroundStyle(assistant.providerStore.isAppleIntelligenceReady ? .primary : .secondary)
-                                Spacer()
-                                if activeSelection == .appleIntelligence {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(theme.accentColor)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!assistant.providerStore.isAppleIntelligenceReady)
-
-                        if assistant.providerStore.isPrivateCloudComputeReady {
-                            Button {
-                                AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
-                                assistant.setActiveConversationProvider(.applePrivateCloudCompute)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 10) {
-                                    AssistantIOSFeatureBadge(systemImage: "cloud.fill", tint: .indigo, size: 24)
-                                    Text(String(localized: "Private Cloud Compute", bundle: .module))
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    if activeSelection == .applePrivateCloudCompute {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(theme.accentColor)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    appleIntelligenceSection
                 }
 
                 // Remote Providers (Active expanded, long inactive lists collapsed by default)
                 ForEach(providerGroups, id: \.provider.id) { group in
-                    let provider = group.provider
-                    let items = group.items
-                    let isActiveProvider = activeSelection == .custom(providerId: provider.id)
-                    let isExpanded = isActiveProvider || !trimmedQuery.isEmpty || expandedProviderIDs.contains(provider.id)
-                    let visibleItems = (!isExpanded && items.count > Self.collapsedModelLimit)
-                        ? Array(items.prefix(Self.collapsedModelLimit))
-                        : items
-                    let showsBrandIcons = AIModelCatalog.vendorGroups(for: provider.mergedModels)
-                        .filter { $0.brandKind != nil }.count >= 2
-                    let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: provider.id)?.model ?? provider.model
-
-                    Section {
-                        ForEach(visibleItems) { info in
-                            let selected = isActiveProvider && activeModel == info.id
-                            Button {
-                                AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
-                                assistant.setActiveConversationModel(info.id, for: provider.id)
-                                dismiss()
-                            } label: {
-                                AIModelRowContent(
-                                    info: info,
-                                    showsVendorAvatar: showsBrandIcons,
-                                    isSelected: selected
-                                ) {
-                                    AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-                                    assistant.providerStore.togglePinnedModel(info.id, for: provider.id)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .leading) {
-                                Button {
-                                    AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
-                                    assistant.providerStore.togglePinnedModel(info.id, for: provider.id)
-                                } label: {
-                                    Label(
-                                        info.isPinned
-                                            ? String(localized: "Unpin", bundle: .module)
-                                            : String(localized: "Pin", bundle: .module),
-                                        systemImage: info.isPinned ? "star.slash" : "star.fill"
-                                    )
-                                }
-                                .tint(.orange)
-                            }
-                        }
-
-                        if !isExpanded, items.count > Self.collapsedModelLimit {
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    expandedProviderIDs.insert(provider.id)
-                                }
-                            } label: {
-                                HStack {
-                                    Spacer()
-                                    Text(String(localized: "Show all \(items.count) models", bundle: .module))
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(theme.accentColor)
-                                    Spacer()
-                                }
-                            }
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            AIProviderInlineIcon(config: provider, size: 12)
-                            Text("\(provider.name) · \(items.count)")
-                            Spacer()
-                            Button {
-                                Task { await refreshModels(for: provider) }
-                            } label: {
-                                if refreshingProviderID == provider.id {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(refreshingProviderID != nil)
-                            .textCase(nil)
-                            .accessibilityLabel(String(localized: "Refresh Models", bundle: .module))
-                        }
-                    }
+                    providerGroupSection(provider: group.provider, items: group.items)
                 }
             }
             .listStyle(.insetGrouped)
@@ -1929,32 +1772,7 @@ public struct AssistantIOSModelPickerSheet: View {
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if showsVendorMenu {
-                        Menu {
-                            Button {
-                                selectedVendorKey = nil
-                            } label: {
-                                if selectedVendorKey == nil {
-                                    Label(String(localized: "All Vendors", bundle: .module), systemImage: "checkmark")
-                                } else {
-                                    Text(String(localized: "All Vendors", bundle: .module))
-                                }
-                            }
-                            Divider()
-                            ForEach(vendors) { vendor in
-                                Button {
-                                    selectedVendorKey = vendor.key
-                                } label: {
-                                    if selectedVendorKey == vendor.key {
-                                        Label(vendor.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Text(vendor.displayName)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Image(systemName: selectedVendorKey == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                        }
-                        .accessibilityLabel(String(localized: "Filter by Vendor", bundle: .module))
+                        vendorFilterMenu
                     }
                     Button(String(localized: "Manage", bundle: .module)) {
                         dismiss()
@@ -1971,6 +1789,220 @@ public struct AssistantIOSModelPickerSheet: View {
         .onChange(of: selectedVendorKey) { _, _ in
             AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
         }
+    }
+
+    @ViewBuilder
+    private var pinnedModelsSection: some View {
+        Section(String(localized: "Pinned", bundle: .module)) {
+            ForEach(pinnedEntries) { entry in
+                let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: entry.provider.id)?.model ?? entry.provider.model
+                let selected = activeSelection == .custom(providerId: entry.provider.id) && activeModel == entry.info.id
+                let subtitle = entry.info.vendorPrefix.map { "\(entry.provider.name) · \($0)" } ?? entry.provider.name
+
+                Button {
+                    AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                    assistant.setActiveConversationModel(entry.info.id, for: entry.provider.id)
+                    dismiss()
+                } label: {
+                    AIModelRowContent(
+                        info: entry.info,
+                        subtitle: subtitle,
+                        showsVendorAvatar: entry.info.vendor.brandKind != nil,
+                        isSelected: selected
+                    ) {
+                        AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
+                        assistant.providerStore.togglePinnedModel(entry.info.id, for: entry.provider.id)
+                    }
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .leading) {
+                    Button {
+                        AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
+                        assistant.providerStore.togglePinnedModel(entry.info.id, for: entry.provider.id)
+                    } label: {
+                        Label(
+                            String(localized: "Unpin", bundle: .module),
+                            systemImage: "star.slash"
+                        )
+                    }
+                    .tint(.orange)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var appleIntelligenceSection: some View {
+        Section(String(localized: "Apple Intelligence", bundle: .module)) {
+            Button {
+                AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                assistant.setActiveConversationProvider(.appleIntelligence)
+                dismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    AIProviderBadgeView(source: .appleIntelligence, badgeSize: .compact, isDimmed: !assistant.providerStore.isAppleIntelligenceReady)
+                    Text(String(localized: "On-Device Model", bundle: .module))
+                        .foregroundStyle(assistant.providerStore.isAppleIntelligenceReady ? .primary : .secondary)
+                    Spacer()
+                    if activeSelection == .appleIntelligence {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(theme.accentColor)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!assistant.providerStore.isAppleIntelligenceReady)
+
+            if assistant.providerStore.isPrivateCloudComputeReady {
+                Button {
+                    AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                    assistant.setActiveConversationProvider(.applePrivateCloudCompute)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        AssistantIOSFeatureBadge(systemImage: "cloud.fill", tint: .indigo, size: 24)
+                        Text(String(localized: "Private Cloud Compute", bundle: .module))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if activeSelection == .applePrivateCloudCompute {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(theme.accentColor)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerGroupSection(provider: AIProviderConfig, items: [AIModelDisplayInfo]) -> some View {
+        let isActiveProvider = activeSelection == .custom(providerId: provider.id)
+        let isExpanded = isActiveProvider || !trimmedQuery.isEmpty || expandedProviderIDs.contains(provider.id)
+        let visibleItems = (!isExpanded && items.count > Self.collapsedModelLimit)
+            ? Array(items.prefix(Self.collapsedModelLimit))
+            : items
+        let showsBrandIcons = AIModelCatalog.vendorGroups(for: provider.mergedModels)
+            .filter { $0.brandKind != nil }.count >= 2
+        let activeModel = assistant.resolvedProviderConfig(for: conversationID, providerId: provider.id)?.model ?? provider.model
+
+        Section {
+            ForEach(visibleItems) { info in
+                providerModelRow(
+                    info: info,
+                    provider: provider,
+                    showsBrandIcons: showsBrandIcons,
+                    isSelected: isActiveProvider && activeModel == info.id
+                )
+            }
+
+            if !isExpanded, items.count > Self.collapsedModelLimit {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        expandedProviderIDs.insert(provider.id)
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text(String(localized: "Show all \(items.count) models", bundle: .module))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.accentColor)
+                        Spacer()
+                    }
+                }
+            }
+        } header: {
+            HStack(spacing: 6) {
+                AIProviderInlineIcon(config: provider, size: 12)
+                Text("\(provider.name) · \(items.count)")
+                Spacer()
+                Button {
+                    Task { await refreshModels(for: provider) }
+                } label: {
+                    if refreshingProviderID == provider.id {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(refreshingProviderID != nil)
+                .textCase(nil)
+                .accessibilityLabel(String(localized: "Refresh Models", bundle: .module))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerModelRow(
+        info: AIModelDisplayInfo,
+        provider: AIProviderConfig,
+        showsBrandIcons: Bool,
+        isSelected: Bool
+    ) -> some View {
+        let pinTitle: String = info.isPinned
+            ? String(localized: "Unpin", bundle: .module)
+            : String(localized: "Pin", bundle: .module)
+        let pinSymbol = info.isPinned ? "star.slash" : "star.fill"
+
+        Button {
+            AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+            assistant.setActiveConversationModel(info.id, for: provider.id)
+            dismiss()
+        } label: {
+            AIModelRowContent(
+                info: info,
+                showsVendorAvatar: showsBrandIcons,
+                isSelected: isSelected
+            ) {
+                AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
+                assistant.providerStore.togglePinnedModel(info.id, for: provider.id)
+            }
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .leading) {
+            Button {
+                AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
+                assistant.providerStore.togglePinnedModel(info.id, for: provider.id)
+            } label: {
+                Label(pinTitle, systemImage: pinSymbol)
+            }
+            .tint(.orange)
+        }
+    }
+
+    @ViewBuilder
+    private var vendorFilterMenu: some View {
+        Menu {
+            Button {
+                selectedVendorKey = nil
+            } label: {
+                if selectedVendorKey == nil {
+                    Label(String(localized: "All Vendors", bundle: .module), systemImage: "checkmark")
+                } else {
+                    Text(String(localized: "All Vendors", bundle: .module))
+                }
+            }
+            Divider()
+            ForEach(vendors) { vendor in
+                Button {
+                    selectedVendorKey = vendor.key
+                } label: {
+                    if selectedVendorKey == vendor.key {
+                        Label(vendor.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(vendor.displayName)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: selectedVendorKey == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel(String(localized: "Filter by Vendor", bundle: .module))
     }
 
     private func refreshModels(for provider: AIProviderConfig) async {
