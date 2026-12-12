@@ -115,7 +115,7 @@ internal final class MacComposerEditorController {
 
     var hasLiveNonWhitespaceText: Bool {
         guard let textView else { return false }
-        return !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !textView.string.allSatisfy(\.isWhitespace)
     }
 
     func focus() {
@@ -222,12 +222,15 @@ internal final class MacComposerScrollView: NSScrollView {
         return clamped
     }
 
-    func invalidateComposerHeight() {
+    func invalidateComposerHeight(force: Bool = false) {
+        let previousHeight = cachedPreferredHeight
         let width = contentSize.width > 1 ? contentSize.width : bounds.width
         let nextHeight = preferredHeight(forWidth: width)
         cachedPreferredHeight = nextHeight
-        needsLayout = true
-        invalidateIntrinsicContentSize()
+        if force || abs(nextHeight - previousHeight) > 0.5 {
+            needsLayout = true
+            invalidateIntrinsicContentSize()
+        }
     }
 }
 
@@ -482,10 +485,9 @@ internal final class MacComposerNSTextView: NSTextView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
         let pb = NSPasteboard.general
-        let hasText = !(pb.string(forType: .string) ?? "").isEmpty
+        let hasText = pb.availableType(from: [.string]) != nil
         let hasFileOrImage = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            || pb.data(forType: .png) != nil
-            || pb.data(forType: .tiff) != nil
+            || pb.availableType(from: [.png, .tiff]) != nil
 
         menu.addItem(.separator())
 
@@ -616,8 +618,11 @@ internal struct MacComposerTextView: NSViewRepresentable {
         context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
         context.coordinator.lastSyncedText = text
+        context.coordinator.lastWasEmpty = text.isEmpty
         context.coordinator.lastConversationID = conversationID
         context.coordinator.lastRequestedFocus = requestedFocus
+        context.coordinator.lastCompact = compact
+        context.coordinator.lastAccentColor = accentColor
 
         textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.handleFocusChanged(focused)
@@ -648,7 +653,7 @@ internal struct MacComposerTextView: NSViewRepresentable {
 
         scrollView.documentView = textView
         controller.attach(scrollView: scrollView, textView: textView, coordinator: context.coordinator)
-        scrollView.invalidateComposerHeight()
+        scrollView.invalidateComposerHeight(force: true)
 
         if requestedFocus {
             DispatchQueue.main.async { [weak scrollView, weak textView] in
@@ -673,11 +678,18 @@ internal struct MacComposerTextView: NSViewRepresentable {
         controller.attach(scrollView: scrollView, textView: textView, coordinator: coordinator)
 
         textView.placeholder = placeholder
-        if textView.composerFont != editorFont {
-            textView.composerFont = editorFont
-            scrollView.invalidateComposerHeight()
+        if coordinator.lastCompact != compact {
+            coordinator.lastCompact = compact
+            let nextFont = editorFont
+            if textView.composerFont != nextFont {
+                textView.composerFont = nextFont
+                scrollView.invalidateComposerHeight(force: true)
+            }
         }
-        textView.insertionPointColor = NSColor(accentColor)
+        if coordinator.lastAccentColor != accentColor {
+            coordinator.lastAccentColor = accentColor
+            textView.insertionPointColor = NSColor(accentColor)
+        }
         textView.sendBehavior = sendBehavior
         textView.pasteLargeTextAsAttachment = pasteLargeTextAsAttachment
         textView.largeTextPasteThreshold = largeTextPasteThreshold
@@ -690,11 +702,13 @@ internal struct MacComposerTextView: NSViewRepresentable {
         let needsTextSync: Bool
         if conversationChanged {
             needsTextSync = textView.hasMarkedText() || textView.string != text
+        } else if text == coordinator.lastSyncedText {
+            needsTextSync = false
         } else if text != textView.string {
             if textView.hasMarkedText() {
                 // Never clobber in-progress IME composition during unrelated SwiftUI updates.
                 // Only sync if `text` genuinely changed externally (e.g. cleared on send or edited).
-                needsTextSync = text != coordinator.lastSyncedText
+                needsTextSync = true
             } else {
                 needsTextSync = true
             }
@@ -719,7 +733,8 @@ internal struct MacComposerTextView: NSViewRepresentable {
                     textView.needsDisplay = true
                 }
             }
-            scrollView.invalidateComposerHeight()
+            coordinator.lastWasEmpty = text.isEmpty
+            scrollView.invalidateComposerHeight(force: true)
         }
         coordinator.lastSyncedText = text
 
@@ -778,8 +793,11 @@ internal struct MacComposerTextView: NSViewRepresentable {
         weak var textView: MacComposerNSTextView?
 
         var lastSyncedText: String = ""
+        var lastWasEmpty: Bool = true
         var lastConversationID: UUID?
         var lastRequestedFocus: Bool = false
+        var lastCompact: Bool?
+        var lastAccentColor: Color?
         var isUpdatingNSView = false
         private var isProgrammaticUpdate = false
 
@@ -804,16 +822,20 @@ internal struct MacComposerTextView: NSViewRepresentable {
             if parent.text != current {
                 parent.text = current
             }
-            let hasLive = !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasLive = !current.allSatisfy(\.isWhitespace)
             parent.onHasLiveTextChanged(hasLive)
-            textView.needsDisplay = true
+            let isEmptyNow = current.isEmpty
+            if isEmptyNow != lastWasEmpty {
+                lastWasEmpty = isEmptyNow
+                textView.needsDisplay = true
+            }
             scrollView?.invalidateComposerHeight()
         }
 
         func handleMarkedTextChanged() {
             guard !isProgrammaticUpdate, !isUpdatingNSView, let textView else { return }
             let current = textView.string
-            let hasLive = !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasLive = !current.allSatisfy(\.isWhitespace)
             parent.onHasLiveTextChanged(hasLive)
             scrollView?.invalidateComposerHeight()
         }

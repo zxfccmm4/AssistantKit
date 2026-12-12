@@ -150,14 +150,19 @@ private struct AttachmentChip: View {
     @ViewBuilder
     private var thumbnail: some View {
         if attachment.kind == .image,
-           let data = attachment.previewImageData ?? attachment.imageData,
-           let image = platformImage(from: data)
+           let data = attachment.previewImageData ?? attachment.imageData
         {
-            image
-                .resizable()
-                .scaledToFill()
-                .frame(width: 26, height: 26)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            AssistantCachedImageView(
+                id: attachment.id,
+                data: data,
+                maxPixelSize: 80,
+                contentMode: .fill
+            ) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+            }
+            .frame(width: 26, height: 26)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else {
             Image(systemName: attachment.systemImage)
                 .font(.system(size: 13, weight: .semibold))
@@ -168,18 +173,6 @@ private struct AttachmentChip: View {
                         .fill(Color.accentColor.opacity(0.12))
                 )
         }
-    }
-
-    private func platformImage(from data: Data) -> Image? {
-        #if os(macOS)
-        guard let nsImage = NSImage(data: data) else { return nil }
-        return Image(nsImage: nsImage)
-        #elseif canImport(UIKit)
-        guard let uiImage = UIImage(data: data) else { return nil }
-        return Image(uiImage: uiImage)
-        #else
-        return nil
-        #endif
     }
 }
 
@@ -198,15 +191,20 @@ public struct AttachmentPreviewSheet: View {
         NavigationStack {
             Group {
                 if attachment.kind == .image,
-                   let data = attachment.imageData ?? attachment.previewImageData,
-                   let image = platformImage(from: data)
+                   let data = attachment.imageData ?? attachment.previewImageData
                 {
                     ScrollView([.horizontal, .vertical]) {
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 720, maxHeight: 560)
-                            .padding(20)
+                        AssistantCachedImageView(
+                            id: attachment.id,
+                            data: data,
+                            maxPixelSize: 1600,
+                            contentMode: .fit
+                        ) {
+                            ProgressView()
+                                .frame(width: 200, height: 160)
+                        }
+                        .frame(maxWidth: 720, maxHeight: 560)
+                        .padding(20)
                     }
                 } else if attachment.kind == .audio {
                     audioPreviewBody
@@ -297,18 +295,6 @@ public struct AttachmentPreviewSheet: View {
             }
         }
         .padding(20)
-    }
-
-    private func platformImage(from data: Data) -> Image? {
-        #if os(macOS)
-        guard let nsImage = NSImage(data: data) else { return nil }
-        return Image(nsImage: nsImage)
-        #elseif canImport(UIKit)
-        guard let uiImage = UIImage(data: data) else { return nil }
-        return Image(uiImage: uiImage)
-        #else
-        return nil
-        #endif
     }
 }
 

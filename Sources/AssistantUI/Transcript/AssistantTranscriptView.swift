@@ -28,18 +28,38 @@ private final class TranscriptScrollController {
     @ObservationIgnored private var pendingScrollTask: Task<Void, Never>?
     @ObservationIgnored private var sentinelTask: Task<Void, Never>?
     @ObservationIgnored private var lastStreamScrollAt: ContinuousClock.Instant = .now - .seconds(1)
+    @ObservationIgnored private var suppressUnpinUntil: ContinuousClock.Instant = .now - .seconds(1)
+
+    func noteStreamGrowth() {
+        guard isPinnedToBottom else { return }
+        suppressUnpinUntil = .now + .milliseconds(220)
+    }
 
     func setPinned(_ pinned: Bool) {
-        guard isPinnedToBottom != pinned else {
+        if pinned {
+            sentinelTask?.cancel()
+            sentinelTask = nil
+            if !isPinnedToBottom {
+                isPinnedToBottom = true
+            }
+            return
+        }
+        guard isPinnedToBottom else {
             sentinelTask?.cancel()
             sentinelTask = nil
             return
         }
+        let now = ContinuousClock.now
+        let delay: Duration = now < suppressUnpinUntil ? .milliseconds(150) : .zero
         sentinelTask?.cancel()
         sentinelTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard !Task.isCancelled, let self, self.isPinnedToBottom != pinned else { return }
-            self.isPinnedToBottom = pinned
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            } else {
+                await Task.yield()
+            }
+            guard !Task.isCancelled, let self, self.isPinnedToBottom else { return }
+            self.isPinnedToBottom = false
             self.sentinelTask = nil
         }
     }
@@ -47,6 +67,7 @@ private final class TranscriptScrollController {
     func forcePin() {
         sentinelTask?.cancel()
         sentinelTask = nil
+        suppressUnpinUntil = .now + .milliseconds(220)
         if !isPinnedToBottom {
             isPinnedToBottom = true
         }
@@ -64,6 +85,7 @@ private final class TranscriptScrollController {
                             return
                         }
                         self.lastStreamScrollAt = .now
+                        self.suppressUnpinUntil = .now + .milliseconds(180)
                         proxy.scrollTo("assistant-transcript-bottom", anchor: .bottom)
                         self.pendingScrollTask = nil
                     }
@@ -76,6 +98,7 @@ private final class TranscriptScrollController {
         pendingScrollTask = Task { @MainActor [weak self] in
             await Task.yield()
             guard !Task.isCancelled else { return }
+            self?.suppressUnpinUntil = .now + .milliseconds(180)
             if animated {
                 withAnimation(.easeOut(duration: 0.22)) {
                     proxy.scrollTo("assistant-transcript-bottom", anchor: .bottom)
@@ -268,18 +291,21 @@ private struct LiveStreamScrollObserver: View {
                     scrollController.scrollToBottom(proxy, animated: !reduceMotion, throttled: false)
                 }
             }
-            .onChange(of: session.streamText.count) { _, _ in
+            .onChange(of: session.streamText.utf8.count) { _, _ in
                 if session.isStreaming && scrollController.isPinnedToBottom {
+                    scrollController.noteStreamGrowth()
                     scrollController.scrollToBottom(proxy, animated: false, throttled: true)
                 }
             }
-            .onChange(of: session.streamReasoning.count) { _, _ in
+            .onChange(of: session.streamReasoning.utf8.count) { _, _ in
                 if session.isStreaming && scrollController.isPinnedToBottom {
+                    scrollController.noteStreamGrowth()
                     scrollController.scrollToBottom(proxy, animated: false, throttled: true)
                 }
             }
             .onChange(of: session.activeToolStatus) { _, _ in
                 if session.isStreaming && scrollController.isPinnedToBottom {
+                    scrollController.noteStreamGrowth()
                     scrollController.scrollToBottom(proxy, animated: !reduceMotion, throttled: true)
                 }
             }
@@ -306,7 +332,6 @@ private struct SettledTranscriptForEach: View {
     var body: some View {
         let settled = session.settledSnapshot(showsInlineSteps: assistant.inlineActivityStepsEnabled)
         let lastNoticeID = settled.lastNoticeID
-        let canContinue = !session.isStreaming && session.canContinueAfterToolLimit
 
         ForEach(settled.entries) { entry in
             TranscriptEntryRow(
@@ -318,7 +343,6 @@ private struct SettledTranscriptForEach: View {
                 codeActions: codeActions,
                 zoomNamespace: zoomNamespace,
                 disintegration: disintegration,
-                canContinueAfterToolLimit: canContinue,
                 lastNoticeID: lastNoticeID,
                 onEditToComposer: onEditToComposer,
                 onOpenTrace: onOpenTrace,
@@ -354,7 +378,6 @@ private struct LiveTranscriptTailView: View {
                 codeActions: codeActions,
                 zoomNamespace: zoomNamespace,
                 disintegration: disintegration,
-                canContinueAfterToolLimit: false,
                 lastNoticeID: nil,
                 onEditToComposer: onEditToComposer,
                 onOpenTrace: onOpenTrace,
@@ -379,7 +402,6 @@ private struct TranscriptEntryRow: View {
     let codeActions: AssistantMarkdownCodeActions
     let zoomNamespace: Namespace.ID?
     let disintegration: AssistantDisintegrationController
-    let canContinueAfterToolLimit: Bool
     let lastNoticeID: UUID?
     let onEditToComposer: ((String, [AssistantAttachment]) -> Void)?
     let onOpenTrace: (String) -> Void
@@ -436,18 +458,15 @@ private struct TranscriptEntryRow: View {
             )
 
         case let .notice(msg):
-            AssistantNoticeRowView(
-                msg.trimmedText,
-                showContinue: canContinueAfterToolLimit && msg.id == lastNoticeID,
-                onContinue: { session.continueExecution() }
-            )
-            .equatable()
+            if msg.id == lastNoticeID {
+                TranscriptLastNoticeRow(text: msg.trimmedText, session: session)
+            } else {
+                AssistantNoticeRowView(msg.trimmedText)
+                    .equatable()
+            }
 
         case let .error(msg):
-            AssistantErrorRowView(
-                message: msg,
-                onRetry: session.isStreaming ? nil : { session.retryAfterError() }
-            )
+            TranscriptErrorRow(message: msg, session: session)
 
         case let .activityReporting(status):
             HStack(spacing: 7) {
@@ -460,6 +479,34 @@ private struct TranscriptEntryRow: View {
             }
             .padding(.vertical, 2)
         }
+    }
+}
+
+/// Isolates `session.isStreaming` / `canContinueAfterToolLimit` observation to the single
+/// trailing notice row so settled transcript rows stay completely cold during streaming.
+private struct TranscriptLastNoticeRow: View {
+    let text: String
+    let session: AssistantSession
+
+    var body: some View {
+        AssistantNoticeRowView(
+            text,
+            showContinue: !session.isStreaming && session.canContinueAfterToolLimit,
+            onContinue: { session.continueExecution() }
+        )
+        .equatable()
+    }
+}
+
+private struct TranscriptErrorRow: View {
+    let message: AssistantChatMessage
+    let session: AssistantSession
+
+    var body: some View {
+        AssistantErrorRowView(
+            message: message,
+            onRetry: session.isStreaming ? nil : { session.retryAfterError() }
+        )
     }
 }
 
@@ -477,6 +524,10 @@ private struct JumpToLatestOverlay: View {
         !scrollController.isPinnedToBottom && (session.hasVisibleMessages || session.isStreaming)
     }
 
+    private var shouldPulse: Bool {
+        shouldShow && session.isStreaming && !reduceMotion && scenePhase == .active
+    }
+
     var body: some View {
         Group {
             if shouldShow {
@@ -486,15 +537,11 @@ private struct JumpToLatestOverlay: View {
                             Circle()
                                 .fill(theme.accentColor)
                                 .frame(width: 6, height: 6)
-                                .scaleEffect(jumpPulse && !reduceMotion && scenePhase == .active ? 1.25 : 0.85)
-                                .opacity(jumpPulse && !reduceMotion && scenePhase == .active ? 1 : 0.45)
-                                .onAppear {
-                                    guard !reduceMotion, scenePhase == .active else { return }
-                                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                                        jumpPulse = true
-                                    }
-                                }
+                                .scaleEffect(jumpPulse && shouldPulse ? 1.25 : 0.85)
+                                .opacity(jumpPulse && shouldPulse ? 1 : 0.45)
+                                .onAppear { syncPulse() }
                                 .onDisappear { jumpPulse = false }
+                                .onChange(of: shouldPulse) { _, _ in syncPulse() }
                         }
                         Image(systemName: "arrow.down")
                             .font(.caption2.weight(.bold))
@@ -518,6 +565,19 @@ private struct JumpToLatestOverlay: View {
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: shouldShow)
+    }
+
+    private func syncPulse() {
+        if shouldPulse {
+            guard !jumpPulse else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                jumpPulse = true
+            }
+        } else if jumpPulse {
+            withAnimation(.default) {
+                jumpPulse = false
+            }
+        }
     }
 }
 

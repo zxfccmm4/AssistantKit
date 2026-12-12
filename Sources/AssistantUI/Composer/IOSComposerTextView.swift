@@ -21,6 +21,7 @@
 import AssistantKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 internal final class IOSComposerEditorController {
@@ -32,7 +33,7 @@ internal final class IOSComposerEditorController {
 
     var hasLiveNonWhitespaceText: Bool {
         guard let text = textView?.text else { return false }
-        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !text.allSatisfy(\.isWhitespace)
     }
 
     func focus() {
@@ -53,6 +54,7 @@ internal final class IOSComposerEditorController {
         guard let textView else { return }
         textView.unmarkText()
         textView.text = ""
+        textView.lastMeasuredHeight = 0
         textView.updatePlaceholderVisibility()
         textView.invalidateIntrinsicContentSize()
     }
@@ -68,9 +70,20 @@ internal final class IOSComposerUITextView: UITextView {
     var onCommandReturn: (() -> Void)?
 
     private var focusAttemptGeneration = 0
+    var lastMeasuredHeight: CGFloat = 0
     private var placeholderLeadingConstraint: NSLayoutConstraint?
     private var placeholderTrailingConstraint: NSLayoutConstraint?
     private var placeholderTopConstraint: NSLayoutConstraint?
+
+    private static let cachedKeyCommands: [UIKeyCommand] = {
+        let submit = UIKeyCommand(
+            input: "\r",
+            modifierFlags: .command,
+            action: #selector(handleCommandReturn)
+        )
+        submit.wantsPriorityOverSystemBehavior = true
+        return [submit]
+    }()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -127,11 +140,44 @@ internal final class IOSComposerUITextView: UITextView {
         placeholderLeadingConstraint?.constant = insets.left
         placeholderTrailingConstraint?.constant = -insets.right
         placeholderTopConstraint?.constant = insets.top
+        lastMeasuredHeight = 0
         invalidateIntrinsicContentSize()
     }
 
     func updatePlaceholderVisibility() {
-        placeholderLabel.isHidden = !(text ?? "").isEmpty || markedTextRange != nil
+        let shouldHide = !(text ?? "").isEmpty || markedTextRange != nil
+        if placeholderLabel.isHidden != shouldHide {
+            placeholderLabel.isHidden = shouldHide
+        }
+    }
+
+    func measuredHeight(forWidth width: CGFloat, maxLines: Int) -> CGFloat {
+        let lineHeight = font?.lineHeight ?? 20
+        let insets = textContainerInset
+        let minHeight = ceil(lineHeight + insets.top + insets.bottom)
+        let maxHeight = ceil(lineHeight * CGFloat(max(1, maxLines)) + insets.top + insets.bottom)
+        let fitting = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return min(maxHeight, max(minHeight, ceil(fitting)))
+    }
+
+    func invalidateHeightIfNeeded(maxLines: Int) {
+        guard bounds.width > 1 else {
+            invalidateIntrinsicContentSize()
+            return
+        }
+        let next = measuredHeight(forWidth: bounds.width, maxLines: maxLines)
+        if abs(next - lastMeasuredHeight) > 0.5 {
+            lastMeasuredHeight = next
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let needsIndicator = contentSize.height > bounds.height + 1
+        if showsVerticalScrollIndicator != needsIndicator {
+            showsVerticalScrollIndicator = needsIndicator
+        }
     }
 
     func requestFocusWhenReady() {
@@ -178,13 +224,7 @@ internal final class IOSComposerUITextView: UITextView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        let submit = UIKeyCommand(
-            input: "\r",
-            modifierFlags: .command,
-            action: #selector(handleCommandReturn)
-        )
-        submit.wantsPriorityOverSystemBehavior = true
-        return [submit]
+        Self.cachedKeyCommands
     }
 
     @objc private func handleCommandReturn() {
@@ -193,9 +233,31 @@ internal final class IOSComposerUITextView: UITextView {
 
     override func paste(_ sender: Any?) {
         let pb = UIPasteboard.general
-        if !pb.hasStrings, pb.hasImages, let image = pb.image, let pngData = image.pngData() {
-            onPasteImageData?(pngData)
-            return
+        if !pb.hasStrings, pb.hasImages {
+            let preferredTypes = [
+                UTType.png.identifier,
+                UTType.jpeg.identifier,
+                UTType.heic.identifier,
+                UTType.webP.identifier,
+                UTType.gif.identifier,
+                UTType.image.identifier,
+            ]
+            for typeID in preferredTypes {
+                if let raw = pb.data(forPasteboardType: typeID), !raw.isEmpty {
+                    onPasteImageData?(raw)
+                    return
+                }
+            }
+            if let image = pb.image, let cgImage = image.cgImage {
+                Task { @MainActor [weak self] in
+                    let data = await Task.detached(priority: .userInitiated) {
+                        AssistantImageProcessor.process(cgImage: cgImage)?.data
+                    }.value
+                    guard let data else { return }
+                    self?.onPasteImageData?(data)
+                }
+                return
+            }
         }
         if pasteLargeTextAsAttachment,
            let pasted = pb.string,
@@ -256,21 +318,33 @@ internal struct IOSComposerTextView: UIViewRepresentable {
 
         controller.attach(textView: tv)
         context.coordinator.lastFocusRequestToken = focusRequestToken
+        context.coordinator.lastSyncedText = text
+        context.coordinator.lastCompact = compact
+        context.coordinator.lastAccentColor = accentColor
         return tv
     }
 
     func updateUIView(_ uiView: IOSComposerUITextView, context: Context) {
-        context.coordinator.parent = self
-        let font = UIFont.preferredFont(forTextStyle: compact ? .subheadline : .body)
-        if uiView.font != font {
-            uiView.font = font
-            uiView.placeholderLabel.font = font
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        if coordinator.lastCompact != compact {
+            coordinator.lastCompact = compact
+            let font = UIFont.preferredFont(forTextStyle: compact ? .subheadline : .body)
+            if uiView.font != font {
+                uiView.font = font
+                uiView.placeholderLabel.font = font
+                uiView.lastMeasuredHeight = 0
+                uiView.invalidateIntrinsicContentSize()
+            }
         }
         if uiView.placeholderLabel.text != placeholder {
             uiView.placeholderLabel.text = placeholder
         }
         uiView.applyContentInsets(desiredInsets)
-        uiView.tintColor = UIColor(accentColor)
+        if coordinator.lastAccentColor != accentColor {
+            coordinator.lastAccentColor = accentColor
+            uiView.tintColor = UIColor(accentColor)
+        }
         uiView.pasteLargeTextAsAttachment = pasteLargeTextAsAttachment
         uiView.largeTextPasteThreshold = largeTextPasteThreshold
         uiView.onPasteImageData = onPasteImageData
@@ -278,14 +352,18 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         uiView.onCommandReturn = onSubmit
 
         // Never overwrite active IME marked text from SwiftUI binding updates.
-        if uiView.markedTextRange == nil, uiView.text != text {
-            uiView.text = text
-            uiView.updatePlaceholderVisibility()
-            uiView.invalidateIntrinsicContentSize()
+        if text != coordinator.lastSyncedText {
+            if uiView.markedTextRange == nil, uiView.text != text {
+                uiView.text = text
+                uiView.updatePlaceholderVisibility()
+                uiView.lastMeasuredHeight = 0
+                uiView.invalidateIntrinsicContentSize()
+            }
+            coordinator.lastSyncedText = text
         }
 
-        if context.coordinator.lastFocusRequestToken != focusRequestToken {
-            context.coordinator.lastFocusRequestToken = focusRequestToken
+        if coordinator.lastFocusRequestToken != focusRequestToken {
+            coordinator.lastFocusRequestToken = focusRequestToken
             uiView.requestFocusWhenReady()
         }
     }
@@ -296,16 +374,8 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         context _: Context
     ) -> CGSize? {
         let width = max(120, proposal.width ?? uiView.bounds.width)
-        let lineHeight = uiView.font?.lineHeight ?? 20
-        let insets = uiView.textContainerInset
-        let minHeight = ceil(lineHeight + insets.top + insets.bottom)
-        let maxHeight = ceil(lineHeight * CGFloat(maxLines) + insets.top + insets.bottom)
-        let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let clamped = min(maxHeight, max(minHeight, ceil(fitting)))
-        let needsScrollIndicator = fitting > maxHeight + 1
-        if uiView.showsVerticalScrollIndicator != needsScrollIndicator {
-            uiView.showsVerticalScrollIndicator = needsScrollIndicator
-        }
+        let clamped = uiView.measuredHeight(forWidth: width, maxLines: maxLines)
+        uiView.lastMeasuredHeight = clamped
         return CGSize(width: width, height: clamped)
     }
 
@@ -313,6 +383,9 @@ internal struct IOSComposerTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: IOSComposerTextView
         var lastFocusRequestToken = 0
+        var lastSyncedText = ""
+        var lastCompact: Bool?
+        var lastAccentColor: Color?
 
         init(parent: IOSComposerTextView) {
             self.parent = parent
@@ -335,12 +408,14 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            (textView as? IOSComposerUITextView)?.updatePlaceholderVisibility()
+            let composer = textView as? IOSComposerUITextView
+            composer?.updatePlaceholderVisibility()
             let current = textView.text ?? ""
+            lastSyncedText = current
             if parent.text != current {
                 parent.text = current
             }
-            textView.invalidateIntrinsicContentSize()
+            composer?.invalidateHeightIfNeeded(maxLines: parent.maxLines)
         }
     }
 }

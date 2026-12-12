@@ -197,7 +197,7 @@ public nonisolated enum AIProviderBadgeSize: Sendable {
     }
 }
 
-public struct AIProviderBadgeView: View {
+public struct AIProviderBadgeView: View, Equatable {
     let source: AIProviderIconSource
     var size: CGFloat
     var isAppleIntelligence: Bool
@@ -309,7 +309,7 @@ public struct AIProviderBadgeView: View {
     }
 }
 
-public struct AIProviderInlineIcon: View {
+public struct AIProviderInlineIcon: View, Equatable {
     let source: AIProviderIconSource
     var size: CGFloat
     var isAppleIntelligence: Bool

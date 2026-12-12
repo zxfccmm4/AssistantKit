@@ -35,8 +35,9 @@ public struct AssistantZoomTransitionSourceModifier<ID: Hashable>: ViewModifier 
 
     @ViewBuilder
     public func body(content: Content) -> some View {
+        #if os(iOS)
         if let namespace {
-            if #available(iOS 18.0, macOS 15.0, *) {
+            if #available(iOS 18.0, *) {
                 content.matchedTransitionSource(id: id, in: namespace)
             } else {
                 content
@@ -44,6 +45,9 @@ public struct AssistantZoomTransitionSourceModifier<ID: Hashable>: ViewModifier 
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 

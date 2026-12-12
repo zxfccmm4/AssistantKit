@@ -75,6 +75,10 @@ public enum AssistantHaptics {
     }
 
     #if os(iOS)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+    private static var impactGenerators: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
+
     private static func playIOS(_ event: Event, level: AssistantHapticStrength) {
         switch level {
         case .off:
@@ -103,9 +107,7 @@ public enum AssistantHaptics {
         case .medium:
             switch event {
             case .selection:
-                let generator = UISelectionFeedbackGenerator()
-                generator.prepare()
-                generator.selectionChanged()
+                selectionGenerator.selectionChanged()
             case .lightTap:
                 triggerImpact(style: .light, intensity: 0.78)
             case .impact:
@@ -145,15 +147,19 @@ public enum AssistantHaptics {
     }
 
     private static func triggerImpact(style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.prepare()
+        let generator: UIImpactFeedbackGenerator
+        if let cached = impactGenerators[style] {
+            generator = cached
+        } else {
+            let created = UIImpactFeedbackGenerator(style: style)
+            impactGenerators[style] = created
+            generator = created
+        }
         generator.impactOccurred(intensity: intensity)
     }
 
     private static func triggerNotification(_ type: UINotificationFeedbackGenerator.FeedbackType) {
-        let generator = UINotificationFeedbackGenerator()
-        generator.prepare()
-        generator.notificationOccurred(type)
+        notificationGenerator.notificationOccurred(type)
     }
     #elseif os(macOS)
     private static func playMacOS(_ event: Event) {

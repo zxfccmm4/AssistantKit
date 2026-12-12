@@ -67,6 +67,11 @@ public struct AssistantTheme: Equatable, Sendable {
     public var composerSurfaceStyle: AssistantComposerSurfaceStyle
 
     public static let defaultAccentColor = Color(assistantLight: 0x4B49_C8FF, dark: 0x8583_FFFF)
+    #if os(macOS)
+    private static let defaultSurfaceColor = Color(assistantLight: 0xFFFF_FFFF, dark: 0x2627_2BFF)
+    private static let defaultSecondarySurfaceColor = Color(assistantLight: 0xF1F2_F5FF, dark: 0x1F20_23FF)
+    private static let defaultBorderColor = Color(assistantLight: 0xE3E5_EAFF, dark: 0x3A3B_40FF)
+    #endif
 
     public init(
         accentColor: Color? = nil,
@@ -78,9 +83,9 @@ public struct AssistantTheme: Equatable, Sendable {
     ) {
         self.accentColor = accentColor ?? Self.defaultAccentColor
         #if os(macOS)
-        self.surfaceColor = surfaceColor ?? Color(assistantLight: 0xFFFF_FFFF, dark: 0x2627_2BFF)
-        self.secondarySurfaceColor = secondarySurfaceColor ?? Color(assistantLight: 0xF1F2_F5FF, dark: 0x1F20_23FF)
-        self.borderColor = borderColor ?? Color(assistantLight: 0xE3E5_EAFF, dark: 0x3A3B_40FF)
+        self.surfaceColor = surfaceColor ?? Self.defaultSurfaceColor
+        self.secondarySurfaceColor = secondarySurfaceColor ?? Self.defaultSecondarySurfaceColor
+        self.borderColor = borderColor ?? Self.defaultBorderColor
         #else
         self.surfaceColor = surfaceColor ?? Color(.secondarySystemGroupedBackground)
         self.secondarySurfaceColor = secondarySurfaceColor ?? Color(.systemGroupedBackground)
@@ -133,10 +138,12 @@ public struct AssistantCardBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     public var radius: CGFloat
     public var forceSolid: Bool
+    public var showsShadow: Bool
 
-    public init(radius: CGFloat = 18, forceSolid: Bool = false) {
+    public init(radius: CGFloat = 18, forceSolid: Bool = false, showsShadow: Bool = true) {
         self.radius = radius
         self.forceSolid = forceSolid
+        self.showsShadow = showsShadow
     }
 
     public var body: some View {
@@ -155,7 +162,12 @@ public struct AssistantCardBackground: View {
             shape
                 .fill(theme.surfaceColor)
                 .overlay(shape.strokeBorder(theme.borderColor, lineWidth: 0.5))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.05), radius: 8, x: 0, y: 3)
+                .shadow(
+                    color: showsShadow ? .black.opacity(colorScheme == .dark ? 0.22 : 0.05) : .clear,
+                    radius: showsShadow ? 8 : 0,
+                    x: 0,
+                    y: showsShadow ? 3 : 0
+                )
         }
     }
 }
@@ -171,8 +183,8 @@ public struct AssistantComposerCardBackground: ViewModifier {
     public func body(content: Content) -> some View {
         let effectiveRadius = radius ?? theme.composerCornerRadius
         content
-            .background(AssistantCardBackground(radius: effectiveRadius))
             .clipShape(RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
+            .background(AssistantCardBackground(radius: effectiveRadius))
     }
 }
 

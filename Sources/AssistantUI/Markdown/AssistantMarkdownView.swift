@@ -119,15 +119,30 @@ public enum AssistantMarkdownTheme {
     private struct CacheKey: Hashable {
         let compact: Bool
         let isDark: Bool
+        let bodyPointSizeHalf: Int
     }
 
     @MainActor
     private static var cache: [CacheKey: MarkdownTheme] = [:]
 
     @MainActor
+    static func currentBodyPointSizeHalf(compact: Bool) -> Int {
+        #if os(macOS)
+        let bodySize: CGFloat = compact ? 12.5 : 13.5
+        #elseif canImport(UIKit)
+        let preferred = UIFont.preferredFont(forTextStyle: compact ? .subheadline : .body).pointSize
+        let bodySize = compact ? min(preferred, 14.5) : preferred
+        #else
+        let bodySize: CGFloat = compact ? 12.5 : 13.5
+        #endif
+        return Int((bodySize * 2).rounded())
+    }
+
+    @MainActor
     public static func make(compact: Bool, colorScheme: ColorScheme) -> MarkdownTheme {
         let isDark = colorScheme == .dark
-        let key = CacheKey(compact: compact, isDark: isDark)
+        let bodyPointSizeHalf = currentBodyPointSizeHalf(compact: compact)
+        let key = CacheKey(compact: compact, isDark: isDark, bodyPointSizeHalf: bodyPointSizeHalf)
         if let hit = cache[key] {
             return hit
         }
@@ -204,46 +219,73 @@ public enum AssistantMarkdownTheme {
     }
 }
 
-// MARK: - Completed Content LRU Cache
+// MARK: - Completed Content Cache
 
 @MainActor
-private final class AssistantMarkdownContentCache {
+final class AssistantMarkdownContentCache {
     static let shared = AssistantMarkdownContentCache()
 
-    private struct Key: Hashable {
+    private final class CacheKeyBox: NSObject {
         let text: String
         let compact: Bool
         let isDark: Bool
+        let bodyPointSizeHalf: Int
+        private let cachedHash: Int
+
+        init(text: String, compact: Bool, isDark: Bool, bodyPointSizeHalf: Int) {
+            self.text = text
+            self.compact = compact
+            self.isDark = isDark
+            self.bodyPointSizeHalf = bodyPointSizeHalf
+            var hasher = Hasher()
+            hasher.combine(text)
+            hasher.combine(compact)
+            hasher.combine(isDark)
+            hasher.combine(bodyPointSizeHalf)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? CacheKeyBox else { return false }
+            return cachedHash == other.cachedHash
+                && compact == other.compact
+                && isDark == other.isDark
+                && bodyPointSizeHalf == other.bodyPointSizeHalf
+                && text == other.text
+        }
     }
 
-    private var storage: [Key: MarkdownContent] = [:]
-    private var order: [Key] = []
-    private let limit = 160
+    private final class ContentBox {
+        let content: MarkdownContent
+        init(_ content: MarkdownContent) { self.content = content }
+    }
+
+    private let cache: NSCache<CacheKeyBox, ContentBox> = {
+        let cache = NSCache<CacheKeyBox, ContentBox>()
+        cache.countLimit = 160
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+
+    private func makeKey(for text: String, compact: Bool, colorScheme: ColorScheme) -> CacheKeyBox {
+        CacheKeyBox(
+            text: text,
+            compact: compact,
+            isDark: colorScheme == .dark,
+            bodyPointSizeHalf: AssistantMarkdownTheme.currentBodyPointSizeHalf(compact: compact)
+        )
+    }
 
     func cachedContent(for text: String, compact: Bool, colorScheme: ColorScheme) -> MarkdownContent? {
-        let key = Key(text: text, compact: compact, isDark: colorScheme == .dark)
-        guard let hit = storage[key] else { return nil }
-        if let idx = order.firstIndex(of: key), idx != order.count - 1 {
-            order.remove(at: idx)
-            order.append(key)
-        }
-        return hit
+        cache.object(forKey: makeKey(for: text, compact: compact, colorScheme: colorScheme))?.content
     }
 
-    func store(_ content: MarkdownContent, for text: String, compact: Bool, colorScheme: ColorScheme, theme: MarkdownTheme? = nil) {
-        let key = Key(text: text, compact: compact, isDark: colorScheme == .dark)
-        if let theme {
-            content.prewarm(theme: theme)
-        }
-        storage[key] = content
-        if let idx = order.firstIndex(of: key) {
-            order.remove(at: idx)
-        }
-        order.append(key)
-        if order.count > limit {
-            let evicted = order.removeFirst()
-            storage.removeValue(forKey: evicted)
-        }
+    func store(_ content: MarkdownContent, for text: String, compact: Bool, colorScheme: ColorScheme) {
+        let key = makeKey(for: text, compact: compact, colorScheme: colorScheme)
+        let cost = max(1024, text.utf8.count * 12)
+        cache.setObject(ContentBox(content), forKey: key, cost: cost)
     }
 
     func content(for text: String, compact: Bool, colorScheme: ColorScheme, theme: MarkdownTheme) -> MarkdownContent {
@@ -251,7 +293,7 @@ private final class AssistantMarkdownContentCache {
             return hit
         }
         let built = MarkdownContent(markdown: text, theme: theme, isStreaming: false)
-        store(built, for: text, compact: compact, colorScheme: colorScheme, theme: theme)
+        store(built, for: text, compact: compact, colorScheme: colorScheme)
         return built
     }
 }
@@ -265,12 +307,20 @@ private final class WeakStreamViewBox: @unchecked Sendable {
 
 @MainActor
 final class AssistantMarkdownStreamView: MarkdownStreamView {
+    private static let decorationCacheKey: AnyHashable = "AssistantMarkdownStreamView"
+
     private var finishesStreamWhenStill = false
     private var revealObservation: NSKeyValueObservation?
     private var spokenTextNeedsRefresh = false
+    private var didSearchScrollView = false
+
+    override var inlineDecorationCacheKey: AnyHashable? {
+        Self.decorationCacheKey
+    }
 
     override init(viewProvider: ReusableViewProvider = .init()) {
         super.init(viewProvider: viewProvider)
+        defersLayoutDuringContentUpdate = true
         let box = WeakStreamViewBox(self)
         revealObservation = streamLabel.observe(\.isAnimating) { _, _ in
             Task { @MainActor in
@@ -317,6 +367,7 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
     #if os(macOS)
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        didSearchScrollView = false
         bindNearestScrollView()
         if !isStreaming {
             updateSpokenAccessibilityIfReady()
@@ -325,12 +376,13 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
 
     override func layout() {
         super.layout()
-        if trackedScrollView == nil {
+        if trackedScrollView == nil, !didSearchScrollView {
             bindNearestScrollView()
         }
     }
 
     private func bindNearestScrollView() {
+        didSearchScrollView = true
         var current: NSView? = superview
         while let view = current {
             if let scrollView = view as? NSScrollView {
@@ -350,6 +402,7 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
     #elseif canImport(UIKit)
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        didSearchScrollView = false
         bindNearestScrollView()
         if !isStreaming {
             updateSpokenAccessibilityIfReady()
@@ -358,7 +411,7 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if trackedScrollView == nil {
+        if trackedScrollView == nil, !didSearchScrollView {
             bindNearestScrollView()
         }
     }
@@ -372,6 +425,7 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
     }
 
     private func bindNearestScrollView() {
+        didSearchScrollView = true
         var current: UIView? = superview
         while let view = current {
             if let scrollView = view as? UIScrollView {
@@ -393,11 +447,32 @@ final class AssistantMarkdownStreamView: MarkdownStreamView {
     #endif
 
     static func plainSpokenText(from attributed: NSAttributedString) -> String {
-        let cleaned = attributed.string
-            .replacingOccurrences(of: "\u{FFFC}", with: " ")
-            .replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned
+        let raw = attributed.string
+        guard !raw.isEmpty else { return "" }
+        var out = String()
+        out.reserveCapacity(raw.utf8.count)
+        var pendingSpace = false
+        var hasContent = false
+        for scalar in raw.unicodeScalars {
+            if scalar == "\u{FFFC}" || scalar == " " || scalar == "\t" {
+                if hasContent {
+                    pendingSpace = true
+                }
+            } else if !hasContent && CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                continue
+            } else {
+                if pendingSpace {
+                    out.append(" ")
+                    pendingSpace = false
+                }
+                hasContent = true
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        while let last = out.unicodeScalars.last, CharacterSet.whitespacesAndNewlines.contains(last) {
+            out.unicodeScalars.removeLast()
+        }
+        return out
     }
 }
 
@@ -518,6 +593,9 @@ public struct AssistantMarkdownView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if canImport(UIKit)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
 
     let text: String
     var streamIdentity: AnyHashable
@@ -543,6 +621,9 @@ public struct AssistantMarkdownView: View {
     }
 
     public var body: some View {
+        #if canImport(UIKit)
+        let _ = dynamicTypeSize
+        #endif
         let resolvedTheme = customTheme ?? AssistantMarkdownTheme.make(compact: compact, colorScheme: colorScheme)
         AssistantMarkdownRepresentable(
             text: text,
@@ -662,11 +743,21 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
     var codeActions = AssistantMarkdownCodeActions()
     var onOpenURL: (@MainActor (URL) -> Void)?
 
+    private struct StreamingParseRequest {
+        let text: String
+        let theme: MarkdownTheme
+        let reduceMotion: Bool
+        let generation: UInt64
+    }
+
     private var asyncParseTask: Task<Void, Never>?
+    private var inFlightStreamingTask: Task<Void, Never>?
+    private var pendingStreamingRequest: StreamingParseRequest?
     private var parseGeneration: UInt64 = 0
 
     deinit {
         asyncParseTask?.cancel()
+        inFlightStreamingTask?.cancel()
     }
 
     func makeStreamView(
@@ -755,6 +846,9 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
         if !isStreaming {
             asyncParseTask?.cancel()
             asyncParseTask = nil
+            inFlightStreamingTask?.cancel()
+            inFlightStreamingTask = nil
+            pendingStreamingRequest = nil
             parseGeneration &+= 1
 
             let applySettled: (MarkdownContent) -> Void = { content in
@@ -787,8 +881,7 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
                         content,
                         for: text,
                         compact: compact,
-                        colorScheme: colorScheme,
-                        theme: theme
+                        colorScheme: colorScheme
                     )
                 }
                 lastTheme = theme
@@ -796,7 +889,7 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
                 return
             }
 
-            if text.count >= Self.asyncParseThreshold, !identityChanged, lastTheme != nil {
+            if text.utf8.count >= Self.asyncParseThreshold, !identityChanged, lastTheme != nil {
                 let generation = parseGeneration
                 let themeCopy = theme
                 let textToParse = text
@@ -816,8 +909,7 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
                             content,
                             for: textToParse,
                             compact: compact,
-                            colorScheme: colorScheme,
-                            theme: themeCopy
+                            colorScheme: colorScheme
                         )
                     }
                     self.lastParsedText = textToParse
@@ -829,7 +921,6 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
                     } else {
                         view.setContentImmediately(content, theme: themeCopy)
                     }
-                    view.invalidateIntrinsicContentSize()
                 }
                 return
             }
@@ -851,6 +942,51 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
             return
         }
 
+        // Single-flight coalescing for long streaming replies: never cancel & respawn
+        // cmark on every 50ms token delta, and keep StreamingTail off the main thread.
+        if text.utf8.count >= Self.asyncParseThreshold, lastTheme != nil, !identityChanged {
+            asyncParseTask?.cancel()
+            asyncParseTask = nil
+            let request = StreamingParseRequest(
+                text: text,
+                theme: theme,
+                reduceMotion: reduceMotion,
+                generation: parseGeneration
+            )
+            pendingStreamingRequest = request
+            if inFlightStreamingTask == nil {
+                inFlightStreamingTask = Task { [weak self, weak view] in
+                    while let next = self?.pendingStreamingRequest {
+                        self?.pendingStreamingRequest = nil
+                        let textCopy = next.text
+                        let (parsedText, result) = await Task.detached(priority: .userInitiated) {
+                            let closed = MarkdownParser.StreamingTail(closing: textCopy).applied(to: textCopy)
+                            return (closed, MarkdownParser().parse(closed))
+                        }.value
+                        guard !Task.isCancelled,
+                              let self,
+                              let view,
+                              self.parseGeneration == next.generation,
+                              self.lastIsStreaming
+                        else { break }
+                        if parsedText != self.lastParsedText || self.lastTheme != next.theme {
+                            let content = MarkdownContent(parserResult: result, theme: next.theme)
+                            self.lastParsedText = parsedText
+                            self.lastParseResult = result
+                            self.lastTheme = next.theme
+                            if next.reduceMotion {
+                                view.setContentImmediately(content, theme: next.theme)
+                            } else {
+                                view.setContent(content)
+                            }
+                        }
+                    }
+                    self?.inFlightStreamingTask = nil
+                }
+            }
+            return
+        }
+
         let parsedText = MarkdownParser.StreamingTail(closing: text).applied(to: text)
         let reuseParse = !identityChanged && lastParsedText == parsedText ? lastParseResult : nil
         if reuseParse != nil, !themeChanged, !streamingChanged, !reduceMotionChanged {
@@ -868,48 +1004,22 @@ private final class AssistantMarkdownCoordinator: CodeBlockActionProvider {
             return
         }
 
-        if parsedText.count < Self.asyncParseThreshold || lastTheme == nil || identityChanged {
-            asyncParseTask?.cancel()
-            asyncParseTask = nil
-            parseGeneration &+= 1
-            let result = MarkdownParser().parse(parsedText)
-            let content = MarkdownContent(parserResult: result, theme: theme)
-            lastParsedText = parsedText
-            lastParseResult = result
-            if !identityChanged, !themeChanged, lastTheme != nil, !reduceMotion {
-                view.setContent(content)
-            } else {
-                view.setContentImmediately(content, theme: theme)
-            }
-            lastTheme = theme
+        asyncParseTask?.cancel()
+        asyncParseTask = nil
+        inFlightStreamingTask?.cancel()
+        inFlightStreamingTask = nil
+        pendingStreamingRequest = nil
+        parseGeneration &+= 1
+        let result = MarkdownParser().parse(parsedText)
+        let content = MarkdownContent(parserResult: result, theme: theme)
+        lastParsedText = parsedText
+        lastParseResult = result
+        if !identityChanged, !themeChanged, lastTheme != nil, !reduceMotion {
+            view.setContent(content)
         } else {
-            asyncParseTask?.cancel()
-            parseGeneration &+= 1
-            let generation = parseGeneration
-            let themeCopy = theme
-            let textToParse = parsedText
-            asyncParseTask = Task { [weak self, weak view] in
-                let result = await Task.detached(priority: .userInitiated) {
-                    MarkdownParser().parse(textToParse)
-                }.value
-                guard !Task.isCancelled,
-                      let self,
-                      let view,
-                      self.parseGeneration == generation,
-                      self.lastIsStreaming
-                else { return }
-                let content = MarkdownContent(parserResult: result, theme: themeCopy)
-                self.lastParsedText = textToParse
-                self.lastParseResult = result
-                self.lastTheme = themeCopy
-                if reduceMotion {
-                    view.setContentImmediately(content, theme: themeCopy)
-                } else {
-                    view.setContent(content)
-                }
-                view.invalidateIntrinsicContentSize()
-            }
+            view.setContentImmediately(content, theme: theme)
         }
+        lastTheme = theme
     }
 
     func codeBlockActions(forLanguage language: String?) -> [CodeBlockAction] {
