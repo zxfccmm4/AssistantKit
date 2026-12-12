@@ -837,15 +837,21 @@ public struct AssistantMacView<
 
     private func copyConversationAsImage(_ conv: AssistantConversation) {
         let msgs = assistant.session(for: conv.id).messages
-        guard let png = AssistantConversationCapture.renderPNGData(
-            title: conv.title,
-            subtitle: assistant.activeModelLabel(for: conv.id),
-            messages: msgs,
-            theme: theme,
-            colorScheme: colorScheme
-        ) else { return }
-        AssistantPasteboard.copyImage(png)
-        flashToast(String(localized: "Copied as Image", bundle: .module))
+        let subtitle = assistant.activeModelLabel(for: conv.id)
+        let title = conv.title
+        let currentTheme = theme
+        let currentScheme = colorScheme
+        Task { @MainActor in
+            guard let png = await AssistantConversationCapture.renderPNGDataAsync(
+                title: title,
+                subtitle: subtitle,
+                messages: msgs,
+                theme: currentTheme,
+                colorScheme: currentScheme
+            ) else { return }
+            AssistantPasteboard.copyImage(png)
+            flashToast(String(localized: "Copied as Image", bundle: .module))
+        }
     }
 
     private func flashToast(_ message: String) {

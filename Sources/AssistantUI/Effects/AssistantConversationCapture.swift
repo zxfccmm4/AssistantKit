@@ -75,6 +75,100 @@ public enum AssistantConversationCapture {
         width: CGFloat = LayoutPreset.medium.rawValue,
         scale: CGFloat = 2.0
     ) -> Data? {
+        guard let cgImage = renderCGImage(
+            title: title,
+            subtitle: subtitle,
+            messages: messages,
+            theme: theme,
+            colorScheme: colorScheme,
+            width: width,
+            scale: scale
+        ) else { return nil }
+
+        return encodePNG(cgImage)
+    }
+
+    /// Renders a conversation (or a single exchange) into PNG bytes while offloading
+    /// PNG compression off `@MainActor`.
+    public static func renderPNGDataAsync(
+        title: String,
+        subtitle: String? = nil,
+        messages: [AssistantChatMessage],
+        theme: AssistantTheme = .default,
+        colorScheme: ColorScheme = .light,
+        preset: LayoutPreset,
+        scale: CGFloat = 2.0
+    ) async -> Data? {
+        await renderPNGDataAsync(
+            title: title,
+            subtitle: subtitle,
+            messages: messages,
+            theme: theme,
+            colorScheme: colorScheme,
+            width: preset.rawValue,
+            scale: scale
+        )
+    }
+
+    /// Renders a conversation (or a single exchange) into PNG bytes while offloading
+    /// PNG compression off `@MainActor`.
+    public static func renderPNGDataAsync(
+        title: String,
+        subtitle: String? = nil,
+        messages: [AssistantChatMessage],
+        theme: AssistantTheme = .default,
+        colorScheme: ColorScheme = .light,
+        width: CGFloat = LayoutPreset.medium.rawValue,
+        scale: CGFloat = 2.0
+    ) async -> Data? {
+        guard let cgImage = renderCGImage(
+            title: title,
+            subtitle: subtitle,
+            messages: messages,
+            theme: theme,
+            colorScheme: colorScheme,
+            width: width,
+            scale: scale
+        ) else { return nil }
+
+        return await Task.detached(priority: .userInitiated) {
+            encodePNG(cgImage)
+        }.value
+    }
+
+    /// Renders a conversation into a bitmap `CGImage` on `@MainActor` using a preset width.
+    public static func renderCGImage(
+        title: String,
+        subtitle: String? = nil,
+        messages: [AssistantChatMessage],
+        theme: AssistantTheme = .default,
+        colorScheme: ColorScheme = .light,
+        preset: LayoutPreset,
+        scale: CGFloat = 2.0
+    ) -> CGImage? {
+        renderCGImage(
+            title: title,
+            subtitle: subtitle,
+            messages: messages,
+            theme: theme,
+            colorScheme: colorScheme,
+            width: preset.rawValue,
+            scale: scale
+        )
+    }
+
+    /// Renders a conversation into a bitmap `CGImage` on `@MainActor`, automatically
+    /// clamping the rasterization scale so very long conversations stay within a safe
+    /// memory ceiling.
+    public static func renderCGImage(
+        title: String,
+        subtitle: String? = nil,
+        messages: [AssistantChatMessage],
+        theme: AssistantTheme = .default,
+        colorScheme: ColorScheme = .light,
+        width: CGFloat = LayoutPreset.medium.rawValue,
+        scale: CGFloat = 2.0
+    ) -> CGImage? {
         let visible = messages.filter {
             ($0.role == .user || $0.role == .assistant)
                 && !$0.trimmedText.isEmpty
@@ -85,7 +179,7 @@ public enum AssistantConversationCapture {
         let safeScale = max(1.0, min(3.0, scale))
 
         #if os(macOS)
-        guard let cgImage = renderMacCGImage(
+        return renderMacCGImage(
             title: title,
             subtitle: subtitle,
             messages: visible,
@@ -93,9 +187,9 @@ public enum AssistantConversationCapture {
             colorScheme: colorScheme,
             width: width,
             scale: safeScale
-        ) else { return nil }
+        )
         #elseif canImport(UIKit)
-        guard let cgImage = renderIOSCGImage(
+        return renderIOSCGImage(
             title: title,
             subtitle: subtitle,
             messages: visible,
@@ -103,15 +197,14 @@ public enum AssistantConversationCapture {
             colorScheme: colorScheme,
             width: width,
             scale: safeScale
-        ) else { return nil }
+        )
         #else
         return nil
         #endif
-
-        return encodePNG(cgImage)
     }
 
-    private static func encodePNG(_ cgImage: CGImage) -> Data? {
+    /// Encodes a `CGImage` to PNG bytes. Safe to invoke on any thread.
+    public nonisolated static func encodePNG(_ cgImage: CGImage) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             output,
@@ -122,6 +215,29 @@ public enum AssistantConversationCapture {
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return output as Data
+    }
+
+    /// Caps rasterization to ~32 megapixels (~128 MB RGBA) and 16,384 px per axis so
+    /// exporting very long conversations cannot trigger iOS Jetsam OOM kills.
+    private static let maxCapturePixels: Double = 32_000_000
+    private static let maxCaptureDimension: CGFloat = 16_384
+
+    private static func clampedRenderScale(
+        requestedScale: CGFloat,
+        width: CGFloat,
+        height: CGFloat
+    ) -> CGFloat {
+        guard width > 0, height > 0 else { return requestedScale }
+        var effective = requestedScale
+        let maxDim = max(width, height)
+        if maxDim * effective > maxCaptureDimension {
+            effective = min(effective, maxCaptureDimension / maxDim)
+        }
+        let area = Double(width) * Double(height)
+        if area * Double(effective * effective) > maxCapturePixels {
+            effective = min(effective, CGFloat(sqrt(maxCapturePixels / area)))
+        }
+        return max(0.5, effective)
     }
 
     // MARK: - macOS Native AppKit + MarkdownTextView Renderer
@@ -246,7 +362,13 @@ public enum AssistantConversationCapture {
                 } else {
                     let mdView = MarkdownTextView()
                     mdView.appearance = appearance
-                    let content = MarkdownContent(markdown: message.trimmedText, theme: mdTheme, isStreaming: false)
+                    mdView.defersLayoutDuringContentUpdate = true
+                    let content = AssistantMarkdownContentCache.shared.content(
+                        for: message.trimmedText,
+                        compact: false,
+                        colorScheme: colorScheme,
+                        theme: mdTheme
+                    )
                     mdView.setContentImmediately(content, theme: mdTheme)
                     let mdHeight = max(20, ceil(mdView.boundingSize(for: contentWidth).height))
                     mdView.frame = CGRect(x: cardPadding, y: y, width: contentWidth, height: mdHeight)
@@ -282,8 +404,9 @@ public enum AssistantConversationCapture {
             canvasView.addSubview(cardView)
             canvasView.layoutSubtreeIfNeeded()
 
-            let pixelWidth = max(1, Int(ceil(width * scale)))
-            let pixelHeight = max(1, Int(ceil(totalHeight * scale)))
+            let effectiveScale = clampedRenderScale(requestedScale: scale, width: width, height: totalHeight)
+            let pixelWidth = max(1, Int(ceil(width * effectiveScale)))
+            let pixelHeight = max(1, Int(ceil(totalHeight * effectiveScale)))
             guard let rep = NSBitmapImageRep(
                 bitmapDataPlanes: nil,
                 pixelsWide: pixelWidth,
@@ -439,8 +562,14 @@ public enum AssistantConversationCapture {
             } else {
                 let mdView = MarkdownTextView()
                 mdView.overrideUserInterfaceStyle = style
+                mdView.defersLayoutDuringContentUpdate = true
                 mdView.textLabelView.tiledDrawing = .init()
-                let content = MarkdownContent(markdown: message.trimmedText, theme: mdTheme, isStreaming: false)
+                let content = AssistantMarkdownContentCache.shared.content(
+                    for: message.trimmedText,
+                    compact: false,
+                    colorScheme: colorScheme,
+                    theme: mdTheme
+                )
                 mdView.setContentImmediately(content, theme: mdTheme)
                 let mdHeight = max(20, ceil(mdView.boundingSize(for: contentWidth).height))
                 mdView.frame = CGRect(x: cardPadding, y: y, width: contentWidth, height: mdHeight)
@@ -475,8 +604,9 @@ public enum AssistantConversationCapture {
         canvasView.addSubview(cardView)
         canvasView.layoutIfNeeded()
 
+        let effectiveScale = clampedRenderScale(requestedScale: scale, width: width, height: totalHeight)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
+        format.scale = effectiveScale
         format.opaque = true
         let image = UIGraphicsImageRenderer(size: canvasView.bounds.size, format: format).image { ctx in
             ctx.cgContext.setFillColor(canvasColor.cgColor)

@@ -82,6 +82,38 @@ final class AssistantDustMetalRenderer {
             var width = cgImage.width
             var height = cgImage.height
             guard width > 0, height > 0 else { return nil }
+
+            // Zero-copy upload fast path when the snapshot is already an 8-bit
+            // premultiplied BGRA or RGBA bitmap within texture bounds.
+            if width <= maxDim,
+               height <= maxDim,
+               cgImage.bitsPerComponent == 8,
+               cgImage.bitsPerPixel == 32,
+               cgImage.bytesPerRow >= width * 4,
+               cgImage.colorSpace?.model == .rgb,
+               let directFormat = directMetalPixelFormat(for: cgImage),
+               let rawData = cgImage.dataProvider?.data,
+               CFDataGetLength(rawData) == cgImage.bytesPerRow * height,
+               let bytePtr = CFDataGetBytePtr(rawData)
+            {
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: directFormat,
+                    width: width,
+                    height: height,
+                    mipmapped: false
+                )
+                desc.usage = .shaderRead
+                if let texture = device.makeTexture(descriptor: desc) {
+                    texture.replace(
+                        region: MTLRegionMake2D(0, 0, width, height),
+                        mipmapLevel: 0,
+                        withBytes: bytePtr,
+                        bytesPerRow: cgImage.bytesPerRow
+                    )
+                    return texture
+                }
+            }
+
             if width > maxDim || height > maxDim {
                 let scale = Double(maxDim) / Double(max(width, height))
                 width = max(1, Int(Double(width) * scale))
@@ -124,6 +156,17 @@ final class AssistantDustMetalRenderer {
             )
             return texture
         }
+
+        private static func directMetalPixelFormat(for cgImage: CGImage) -> MTLPixelFormat? {
+            switch (cgImage.alphaInfo, cgImage.byteOrderInfo) {
+            case (.premultipliedFirst, .order32Little):
+                return .bgra8Unorm
+            case (.premultipliedLast, .order32Big), (.premultipliedLast, .orderDefault):
+                return .rgba8Unorm
+            default:
+                return nil
+            }
+        }
     }
 
     // Matches `ParticleFluidParams` in AssistantDustMetalShaders.swift.
@@ -136,6 +179,7 @@ final class AssistantDustMetalRenderer {
 
     private weak var metalLayer: CAMetalLayer?
     private let pipelines: AssistantDustMetalPipelines
+    private let renderPassDescriptor: MTLRenderPassDescriptor
     private var items: [DustItem] = []
     private var fluid: AssistantDustFluidSimulation?
     private var pendingSplats: [AssistantDustFluidSimulation.Splat] = []
@@ -148,10 +192,15 @@ final class AssistantDustMetalRenderer {
 
     var hasActiveItems: Bool { !items.isEmpty }
 
-    init?(metalLayer: CAMetalLayer) {
-        guard let pipelines = AssistantDustMetalPipelines.shared else { return nil }
+    init(metalLayer: CAMetalLayer, pipelines: AssistantDustMetalPipelines) {
         self.metalLayer = metalLayer
         self.pipelines = pipelines
+
+        let passDesc = MTLRenderPassDescriptor()
+        passDesc.colorAttachments[0].loadAction = .clear
+        passDesc.colorAttachments[0].storeAction = .store
+        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        self.renderPassDescriptor = passDesc
 
         metalLayer.device = pipelines.device
         metalLayer.pixelFormat = .bgra8Unorm
@@ -161,23 +210,35 @@ final class AssistantDustMetalRenderer {
         metalLayer.presentsWithTransaction = false
     }
 
-    func enqueue(_ emission: AssistantDustEmission) {
-        guard let item = DustItem(
-            device: pipelines.device,
-            frame: emission.frame,
-            cgImage: emission.image,
-            delay: emission.delay
-        ) else {
-            return
-        }
+    func enqueue(_ emissions: [AssistantDustEmission]) {
+        guard !emissions.isEmpty else { return }
         let wasEmpty = items.isEmpty
-        items.append(item)
+        var addedAny = false
+        for emission in emissions {
+            guard let item = DustItem(
+                device: pipelines.device,
+                frame: emission.frame,
+                cgImage: emission.image,
+                delay: emission.delay
+            ) else {
+                continue
+            }
+            items.append(item)
+            addedAny = true
+        }
+        guard addedAny else { return }
+
         if wasEmpty {
             lastTimestamp = nil
             onActiveChanged?(true)
         }
-        // Render frame 0 immediately so the card is seamlessly covered with zero 1-frame flicker.
+        // Render frame 0 once for the whole batch so cards are covered with zero flicker
+        // and without stalling `nextDrawable()` per item.
         renderFrame(timestamp: CACurrentMediaTime(), forceZeroDelta: wasEmpty)
+    }
+
+    func enqueue(_ emission: AssistantDustEmission) {
+        enqueue([emission])
     }
 
     func step(timestamp: CFTimeInterval) {
@@ -187,12 +248,32 @@ final class AssistantDustMetalRenderer {
     func updateDrawableSize(bounds: CGRect, scale: CGFloat) {
         guard let metalLayer else { return }
         let clampedScale = max(1, min(scale, 3))
-        let w = max(1, (bounds.width * clampedScale).rounded())
-        let h = max(1, (bounds.height * clampedScale).rounded())
         if metalLayer.contentsScale != clampedScale {
             metalLayer.contentsScale = clampedScale
         }
-        let target = CGSize(width: w, height: h)
+        let target: CGSize
+        if hasActiveItems {
+            let w = max(1, (bounds.width * clampedScale).rounded())
+            let h = max(1, (bounds.height * clampedScale).rounded())
+            target = CGSize(width: w, height: h)
+        } else {
+            target = CGSize(width: 1, height: 1)
+        }
+        if metalLayer.drawableSize != target {
+            metalLayer.drawableSize = target
+        }
+    }
+
+    func prepareDrawableSizeForActiveEmission(bounds: CGRect, scale: CGFloat) {
+        guard let metalLayer else { return }
+        let clampedScale = max(1, min(scale, 3))
+        if metalLayer.contentsScale != clampedScale {
+            metalLayer.contentsScale = clampedScale
+        }
+        let target = CGSize(
+            width: max(1, (bounds.width * clampedScale).rounded()),
+            height: max(1, (bounds.height * clampedScale).rounded())
+        )
         if metalLayer.drawableSize != target {
             metalLayer.drawableSize = target
         }
@@ -238,7 +319,8 @@ final class AssistantDustMetalRenderer {
             } else if deltaTime > 0 {
                 let itemOrigin = SIMD2<Float>(Float(item.frame.minX), containerHeight - Float(item.frame.maxY))
                 let itemSize = SIMD2<Float>(Float(item.frame.width), Float(item.frame.height))
-                let splats = AssistantDustFluidSimulation.dissolveSplats(
+                AssistantDustFluidSimulation.appendDissolveSplats(
+                    into: &pendingSplats,
                     itemOrigin: itemOrigin,
                     itemSize: itemSize,
                     previousPhase: prevPhase,
@@ -246,14 +328,13 @@ final class AssistantDustMetalRenderer {
                     verticalDirection: verticalDirection,
                     generator: &rng
                 )
-                pendingSplats.append(contentsOf: splats)
             }
         }
 
         if removedAny && items.isEmpty {
             fluid = nil
             pendingSplats.removeAll()
-            clearDrawable(metalLayer: metalLayer)
+            clearAndReleaseDrawable(metalLayer: metalLayer)
             onActiveChanged?(false)
             return
         }
@@ -261,7 +342,7 @@ final class AssistantDustMetalRenderer {
         guard !items.isEmpty else { return }
 
         let fluidSize = SIMD2<Float>(Float(bounds.width), Float(bounds.height))
-        if fluid?.size != fluidSize {
+        if fluid == nil || fluid?.matches(size: fluidSize) == false {
             fluid = AssistantDustFluidSimulation(device: pipelines.device, size: fluidSize)
         }
 
@@ -282,31 +363,45 @@ final class AssistantDustMetalRenderer {
                     timeStep: simTimeStep,
                     splats: pendingSplats
                 )
-                pendingSplats.removeAll()
+                pendingSplats.removeAll(keepingCapacity: true)
             }
 
-            for item in items {
-                var particleCount = SIMD2<UInt32>(UInt32(item.particleColumns), UInt32(item.particleRows))
-                let tgSize = MTLSize(width: 64, height: 1, depth: 1)
-                let tgCount = MTLSize(width: (item.particleCount + tgSize.width - 1) / tgSize.width, height: 1, depth: 1)
+            let tgSize = MTLSize(width: 64, height: 1, depth: 1)
 
-                computeEncoder.setBuffer(item.particleBuffer, offset: 0, index: 0)
-
-                if !item.isInitialized {
-                    item.isInitialized = true
+            var didBindInit = false
+            for item in items where !item.isInitialized {
+                item.isInitialized = true
+                if !didBindInit {
+                    didBindInit = true
                     computeEncoder.setComputePipelineState(pipelines.initializeParticle)
                     computeEncoder.setBytes(&verticalDirection, length: 4, index: 1)
-                    computeEncoder.setBytes(&particleCount, length: 8, index: 2)
-                    computeEncoder.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
                 }
+                var particleCount = SIMD2<UInt32>(UInt32(item.particleColumns), UInt32(item.particleRows))
+                let tgCount = MTLSize(width: (item.particleCount + tgSize.width - 1) / tgSize.width, height: 1, depth: 1)
+                computeEncoder.setBuffer(item.particleBuffer, offset: 0, index: 0)
+                computeEncoder.setBytes(&particleCount, length: 8, index: 2)
+                computeEncoder.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
+            }
 
-                if deltaTime > 0, item.elapsedDelay >= item.startDelay {
-                    computeEncoder.setComputePipelineState(pipelines.updateParticle)
+            if deltaTime > 0 {
+                var didBindUpdate = false
+                let streamTex = fluid?.streamFunctionTexture
+                for item in items where item.elapsedDelay >= item.startDelay {
+                    if !didBindUpdate {
+                        didBindUpdate = true
+                        computeEncoder.setComputePipelineState(pipelines.updateParticle)
+                        computeEncoder.setBytes(&simTimeStep, length: 4, index: 3)
+                        computeEncoder.setBytes(&verticalDirection, length: 4, index: 4)
+                        if let streamTex {
+                            computeEncoder.setTexture(streamTex, index: 0)
+                        }
+                    }
+                    var particleCount = SIMD2<UInt32>(UInt32(item.particleColumns), UInt32(item.particleRows))
+                    let tgCount = MTLSize(width: (item.particleCount + tgSize.width - 1) / tgSize.width, height: 1, depth: 1)
+                    computeEncoder.setBuffer(item.particleBuffer, offset: 0, index: 0)
                     computeEncoder.setBytes(&particleCount, length: 8, index: 1)
                     var phase = item.phase
                     computeEncoder.setBytes(&phase, length: 4, index: 2)
-                    computeEncoder.setBytes(&simTimeStep, length: 4, index: 3)
-                    computeEncoder.setBytes(&verticalDirection, length: 4, index: 4)
 
                     var fluidParams = ParticleFluidParams(
                         itemOrigin: SIMD2<Float>(Float(item.frame.minX), containerHeight - Float(item.frame.maxY)),
@@ -315,7 +410,9 @@ final class AssistantDustMetalRenderer {
                         isEnabled: fluid != nil ? 1.0 : 0.0
                     )
                     computeEncoder.setBytes(&fluidParams, length: MemoryLayout<ParticleFluidParams>.stride, index: 5)
-                    computeEncoder.setTexture(fluid?.streamFunctionTexture ?? item.texture, index: 0)
+                    if streamTex == nil {
+                        computeEncoder.setTexture(item.texture, index: 0)
+                    }
                     computeEncoder.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
                 }
             }
@@ -323,13 +420,9 @@ final class AssistantDustMetalRenderer {
         }
 
         // Pass 2: Render all instanced grains directly into the transparent CAMetalLayer
-        let passDesc = MTLRenderPassDescriptor()
-        passDesc.colorAttachments[0].texture = drawable.texture
-        passDesc.colorAttachments[0].loadAction = .clear
-        passDesc.colorAttachments[0].storeAction = .store
-        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        renderPassDescriptor.colorAttachments[0].texture = drawable.texture
 
-        if let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) {
+        if let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) {
             renderEncoder.setRenderPipelineState(pipelines.renderPipeline)
 
             let containerW = Float(bounds.width)
@@ -353,9 +446,9 @@ final class AssistantDustMetalRenderer {
                 renderEncoder.setFragmentTexture(item.texture, index: 0)
 
                 renderEncoder.drawPrimitives(
-                    type: .triangle,
+                    type: .triangleStrip,
                     vertexStart: 0,
-                    vertexCount: 6,
+                    vertexCount: 4,
                     instanceCount: item.particleCount
                 )
             }
@@ -367,16 +460,15 @@ final class AssistantDustMetalRenderer {
         commandBuffer.commit()
     }
 
-    private func clearDrawable(metalLayer: CAMetalLayer) {
+    private func clearAndReleaseDrawable(metalLayer: CAMetalLayer) {
+        // Shrink to 1x1 before clearing so CAMetalLayer releases full-resolution
+        // Retina IOSurface swapchain buffers while displaying pure transparency.
+        metalLayer.drawableSize = CGSize(width: 1, height: 1)
         guard let drawable = metalLayer.nextDrawable(),
               let commandBuffer = pipelines.commandQueue.makeCommandBuffer()
         else { return }
-        let passDesc = MTLRenderPassDescriptor()
-        passDesc.colorAttachments[0].texture = drawable.texture
-        passDesc.colorAttachments[0].loadAction = .clear
-        passDesc.colorAttachments[0].storeAction = .store
-        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) {
+        renderPassDescriptor.colorAttachments[0].texture = drawable.texture
+        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) {
             encoder.endEncoding()
         }
         commandBuffer.present(drawable)
@@ -385,6 +477,19 @@ final class AssistantDustMetalRenderer {
 }
 
 // MARK: - Platform Metal Host Views
+
+private final class DisplayLinkProxy: NSObject {
+    private let onTick: @MainActor (CADisplayLink) -> Void
+
+    init(onTick: @escaping @MainActor (CADisplayLink) -> Void) {
+        self.onTick = onTick
+    }
+
+    @MainActor
+    @objc func handleTick(_ link: CADisplayLink) {
+        onTick(link)
+    }
+}
 
 private final class DisplayLinkBox: @unchecked Sendable {
     var link: CADisplayLink?
@@ -417,7 +522,9 @@ final class AssistantDustMetalHostView: UIView {
         isUserInteractionEnabled = false
         backgroundColor = .clear
         isOpaque = false
-        setupRenderer()
+        metalLayer.isOpaque = false
+        metalLayer.backgroundColor = nil
+        metalLayer.drawableSize = CGSize(width: 1, height: 1)
     }
 
     @available(*, unavailable)
@@ -425,30 +532,31 @@ final class AssistantDustMetalHostView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func setupRenderer() {
-        let r = AssistantDustMetalRenderer(metalLayer: metalLayer)
-        r?.onActiveChanged = { [weak self] active in
+    private func ensureRenderer(pipelines: AssistantDustMetalPipelines) -> AssistantDustMetalRenderer {
+        if let renderer { return renderer }
+        let r = AssistantDustMetalRenderer(metalLayer: metalLayer, pipelines: pipelines)
+        r.onActiveChanged = { [weak self] active in
             self?.setDisplayLinkActive(active)
         }
         renderer = r
+        return r
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard let renderer, renderer.hasActiveItems else { return }
         let scale = window?.screen.scale ?? traitCollection.displayScale
-        renderer?.updateDrawableSize(bounds: bounds, scale: max(1, scale))
+        renderer.updateDrawableSize(bounds: bounds, scale: max(1, scale))
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
             setDisplayLinkActive(false)
-        } else {
+        } else if let renderer, renderer.hasActiveItems {
             let scale = window?.screen.scale ?? traitCollection.displayScale
-            renderer?.updateDrawableSize(bounds: bounds, scale: max(1, scale))
-            if renderer?.hasActiveItems == true {
-                setDisplayLinkActive(true)
-            }
+            renderer.updateDrawableSize(bounds: bounds, scale: max(1, scale))
+            setDisplayLinkActive(true)
         }
     }
 
@@ -456,18 +564,28 @@ final class AssistantDustMetalHostView: UIView {
         guard controller.emissionSequence != lastProcessedSequence else { return }
         lastProcessedSequence = controller.emissionSequence
         let pending = controller.takePendingEmissions()
-        guard !pending.isEmpty else { return }
+        guard !pending.isEmpty, let pipelines = AssistantDustMetalPipelines.sharedIfReady else { return }
+        let renderer = ensureRenderer(pipelines: pipelines)
         let scale = window?.screen.scale ?? traitCollection.displayScale
-        renderer?.updateDrawableSize(bounds: bounds, scale: max(1, scale))
-        for item in pending {
-            renderer?.enqueue(item)
-        }
+        renderer.prepareDrawableSizeForActiveEmission(bounds: bounds, scale: max(1, scale))
+        renderer.enqueue(pending)
+    }
+
+    func tearDown() {
+        setDisplayLinkActive(false)
     }
 
     private func setDisplayLinkActive(_ active: Bool) {
         if active {
             guard displayLinkBox.link == nil, window != nil else { return }
-            let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            let proxy = DisplayLinkProxy { [weak self] link in
+                guard let self else {
+                    link.invalidate()
+                    return
+                }
+                self.handleDisplayLink(link)
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleTick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
             displayLinkBox.link = link
@@ -476,7 +594,7 @@ final class AssistantDustMetalHostView: UIView {
         }
     }
 
-    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+    private func handleDisplayLink(_ link: CADisplayLink) {
         renderer?.step(timestamp: link.timestamp)
     }
 }
@@ -496,6 +614,10 @@ struct AssistantDustMetalOverlayRepresentable: UIViewRepresentable {
         }
         uiView.drainPendingEmissions(from: controller)
     }
+
+    static func dismantleUIView(_ uiView: AssistantDustMetalHostView, coordinator _: ()) {
+        uiView.tearDown()
+    }
 }
 
 #elseif os(macOS)
@@ -514,9 +636,10 @@ final class AssistantDustMetalHostView: NSView {
         wantsLayer = true
         let layer = CAMetalLayer()
         layer.isOpaque = false
+        layer.backgroundColor = nil
+        layer.drawableSize = CGSize(width: 1, height: 1)
         self.layer = layer
         self.metalLayer = layer
-        setupRenderer()
     }
 
     @available(*, unavailable)
@@ -524,20 +647,23 @@ final class AssistantDustMetalHostView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func setupRenderer() {
-        guard let metalLayer else { return }
-        let r = AssistantDustMetalRenderer(metalLayer: metalLayer)
-        r?.onActiveChanged = { [weak self] active in
+    private func ensureRenderer(pipelines: AssistantDustMetalPipelines) -> AssistantDustMetalRenderer? {
+        if let renderer { return renderer }
+        guard let metalLayer else { return nil }
+        let r = AssistantDustMetalRenderer(metalLayer: metalLayer, pipelines: pipelines)
+        r.onActiveChanged = { [weak self] active in
             self?.setDisplayLinkActive(active)
         }
         renderer = r
+        return r
     }
 
     override func layout() {
         super.layout()
         metalLayer?.frame = bounds
+        guard let renderer, renderer.hasActiveItems else { return }
         let scale = window?.backingScaleFactor ?? 2.0
-        renderer?.updateDrawableSize(bounds: bounds, scale: scale)
+        renderer.updateDrawableSize(bounds: bounds, scale: scale)
     }
 
     override func viewDidMoveToWindow() {
@@ -546,9 +672,9 @@ final class AssistantDustMetalHostView: NSView {
             setDisplayLinkActive(false)
         } else {
             metalLayer?.frame = bounds
-            let scale = window?.backingScaleFactor ?? 2.0
-            renderer?.updateDrawableSize(bounds: bounds, scale: scale)
-            if renderer?.hasActiveItems == true {
+            if let renderer, renderer.hasActiveItems {
+                let scale = window?.backingScaleFactor ?? 2.0
+                renderer.updateDrawableSize(bounds: bounds, scale: scale)
                 setDisplayLinkActive(true)
             }
         }
@@ -558,19 +684,31 @@ final class AssistantDustMetalHostView: NSView {
         guard controller.emissionSequence != lastProcessedSequence else { return }
         lastProcessedSequence = controller.emissionSequence
         let pending = controller.takePendingEmissions()
-        guard !pending.isEmpty else { return }
+        guard !pending.isEmpty,
+              let pipelines = AssistantDustMetalPipelines.sharedIfReady,
+              let renderer = ensureRenderer(pipelines: pipelines)
+        else { return }
         metalLayer?.frame = bounds
         let scale = window?.backingScaleFactor ?? 2.0
-        renderer?.updateDrawableSize(bounds: bounds, scale: scale)
-        for item in pending {
-            renderer?.enqueue(item)
-        }
+        renderer.prepareDrawableSizeForActiveEmission(bounds: bounds, scale: scale)
+        renderer.enqueue(pending)
+    }
+
+    func tearDown() {
+        setDisplayLinkActive(false)
     }
 
     private func setDisplayLinkActive(_ active: Bool) {
         if active {
             guard displayLinkBox.link == nil, window != nil else { return }
-            let link = self.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            let proxy = DisplayLinkProxy { [weak self] link in
+                guard let self else {
+                    link.invalidate()
+                    return
+                }
+                self.handleDisplayLink(link)
+            }
+            let link = self.displayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleTick(_:)))
             link.add(to: .main, forMode: .common)
             displayLinkBox.link = link
         } else {
@@ -578,7 +716,7 @@ final class AssistantDustMetalHostView: NSView {
         }
     }
 
-    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+    private func handleDisplayLink(_ link: CADisplayLink) {
         renderer?.step(timestamp: link.timestamp)
     }
 }
@@ -597,6 +735,10 @@ struct AssistantDustMetalOverlayRepresentable: NSViewRepresentable {
             controller.metalOverlayView = nsView
         }
         nsView.drainPendingEmissions(from: controller)
+    }
+
+    static func dismantleNSView(_ nsView: AssistantDustMetalHostView, coordinator _: ()) {
+        nsView.tearDown()
     }
 }
 #endif

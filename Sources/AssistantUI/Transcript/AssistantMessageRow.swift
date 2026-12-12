@@ -443,16 +443,21 @@ public struct AssistantAssistantMessageRow: View {
     private func copyAsImage() {
         let title = assistant.conversation(id: session.conversationID)?.title
             ?? assistant.configuration.assistantName
-        if let png = AssistantConversationCapture.renderPNGData(
-            title: title,
-            subtitle: message.modelLabel,
-            messages: [message],
-            theme: theme,
-            colorScheme: colorScheme
-        ) {
-            AssistantPasteboard.copyImage(png)
-            AssistantHaptics.play(.success, strength: assistant.hapticStrength)
-            triggerCopyFeedback()
+        let msg = message
+        let currentTheme = theme
+        let currentScheme = colorScheme
+        Task { @MainActor in
+            if let png = await AssistantConversationCapture.renderPNGDataAsync(
+                title: title,
+                subtitle: msg.modelLabel,
+                messages: [msg],
+                theme: currentTheme,
+                colorScheme: currentScheme
+            ) {
+                AssistantPasteboard.copyImage(png)
+                AssistantHaptics.play(.success, strength: assistant.hapticStrength)
+                triggerCopyFeedback()
+            }
         }
     }
 

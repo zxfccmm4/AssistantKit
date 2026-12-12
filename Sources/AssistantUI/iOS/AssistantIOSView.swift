@@ -319,15 +319,21 @@ public struct AssistantIOSView<
 
                             Button {
                                 let msgs = assistant.session(for: activeConversation.id).messages
-                                if let png = AssistantConversationCapture.renderPNGData(
-                                    title: activeConversation.title,
-                                    subtitle: assistant.activeModelLabel(for: activeConversation.id),
-                                    messages: msgs,
-                                    theme: theme,
-                                    colorScheme: colorScheme
-                                ) {
-                                    AssistantPasteboard.copyImage(png)
-                                    flashToast(String(localized: "Copied as Image", bundle: .module))
+                                let title = activeConversation.title
+                                let subtitle = assistant.activeModelLabel(for: activeConversation.id)
+                                let currentTheme = theme
+                                let currentScheme = colorScheme
+                                Task { @MainActor in
+                                    if let png = await AssistantConversationCapture.renderPNGDataAsync(
+                                        title: title,
+                                        subtitle: subtitle,
+                                        messages: msgs,
+                                        theme: currentTheme,
+                                        colorScheme: currentScheme
+                                    ) {
+                                        AssistantPasteboard.copyImage(png)
+                                        flashToast(String(localized: "Copied as Image", bundle: .module))
+                                    }
                                 }
                             } label: {
                                 Label(String(localized: "Copy as Image", bundle: .module), systemImage: "photo")
