@@ -35,6 +35,7 @@ public struct AssistantMacSidebar: View {
     @State private var renameTitle = ""
     @State private var renameIcon = ""
     @State private var confirmEraseAll = false
+    @State private var isSidebarDropTargeted = false
     @State private var disintegration = AssistantDisintegrationController()
     @FocusState private var searchFieldFocused: Bool
 
@@ -126,6 +127,13 @@ public struct AssistantMacSidebar: View {
                                         }
                                     )
                                     .assistantDisintegrationTarget(id: conv.id, controller: disintegration)
+                                    .draggable(
+                                        AssistantMarkdownTransferable(
+                                            assistant: assistant,
+                                            conversationID: conv.id,
+                                            title: conv.title
+                                        )
+                                    )
                                     .contextMenu {
                                         contextMenuItems(for: conv)
                                     }
@@ -149,7 +157,40 @@ public struct AssistantMacSidebar: View {
             }
         }
         .assistantCardChrome(radius: 18)
-        .task(id: searchQuery) {
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    isSidebarDropTargeted ? theme.accentColor.opacity(0.65) : Color.clear,
+                    style: StrokeStyle(lineWidth: 2, dash: [6, 4])
+                )
+                .allowsHitTesting(false)
+        )
+        .onDrop(of: AssistantDropSupport.acceptedTypes, isTargeted: $isSidebarDropTargeted) { providers in
+            AssistantDropSupport.handleDrop(
+                providers: providers,
+                onText: { dropped in
+                    _ = assistant.createNewConversation()
+                    assistant.draftText = dropped
+                },
+                onAttachments: { built in
+                    _ = assistant.createNewConversation()
+                    assistant.draftAttachments.append(contentsOf: built)
+                },
+                onImageData: { data, name in
+                    Task {
+                        let built = await Task.detached(priority: .userInitiated) {
+                            AssistantAttachmentBuilder.buildImageAttachment(from: data, name: name)
+                        }.value
+                        guard let built else { return }
+                        await MainActor.run {
+                            _ = assistant.createNewConversation()
+                            assistant.draftAttachments.append(built)
+                        }
+                    }
+                }
+            )
+        }
+        .task(id: "\(searchQuery)|\(assistant.searchIncludesReasoning)") {
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
                 matchingIDs = nil
@@ -232,6 +273,21 @@ public struct AssistantMacSidebar: View {
                         searchFieldFocused = true
                     }
                 }
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.14)) {
+                    assistant.searchIncludesReasoning.toggle()
+                }
+            } label: {
+                Image(systemName: assistant.searchIncludesReasoning ? "brain.head.profile.fill" : "brain.head.profile")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(assistant.searchIncludesReasoning ? theme.accentColor : .secondary.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            .help(
+                assistant.searchIncludesReasoning
+                    ? String(localized: "Searching reasoning (enabled)", bundle: .module)
+                    : String(localized: "Include reasoning in search", bundle: .module)
+            )
             if !searchQuery.isEmpty {
                 Button {
                     withAnimation(.easeOut(duration: 0.14)) {

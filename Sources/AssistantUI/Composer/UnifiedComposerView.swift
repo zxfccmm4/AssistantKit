@@ -676,32 +676,29 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         let targetConversationID = session.conversationID
-        var accepted = false
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                accepted = true
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    guard let data = item as? Data,
-                          let url = URL(dataRepresentation: data, relativeTo: nil)
-                    else { return }
-                    Task { @MainActor in
-                        guard session.conversationID == targetConversationID else { return }
-                        loadAttachments(from: [url])
-                    }
+        return AssistantDropSupport.handleDrop(
+            providers: providers,
+            onText: { dropped in
+                guard session.conversationID == targetConversationID else { return }
+                if assistant.pasteLargeTextAsAttachment && dropped.count >= assistant.largeTextPasteThreshold {
+                    attachments.append(AssistantAttachment.makePastedTextAttachment(dropped))
+                } else {
+                    text = text.isEmpty ? dropped : text + "\n" + dropped
                 }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                accepted = true
-                let fallbackName = String(localized: "Dropped Image", bundle: .module)
-                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data else { return }
-                    Task { @MainActor in
-                        guard session.conversationID == targetConversationID else { return }
-                        importImageData(data, name: fallbackName)
-                    }
-                }
+            },
+            onAttachments: { built in
+                guard session.conversationID == targetConversationID else { return }
+                attachments.append(contentsOf: built)
+            },
+            onImageData: { data, name in
+                guard session.conversationID == targetConversationID else { return }
+                importImageData(data, name: name)
+            },
+            onPDFURL: { url in
+                guard session.conversationID == targetConversationID else { return }
+                loadAttachments(from: [url])
             }
-        }
-        return accepted
+        )
     }
 
     public static func buildAttachment(from url: URL) -> AssistantAttachment? {

@@ -110,6 +110,21 @@ extension AssistantMacProvidersSheet {
                 TextField(String(localized: "Base URL", bundle: .module), text: $baseURL)
                     .font(.body.monospaced())
 
+                if let existing, store.hasOriginMismatch(for: existing.id) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Text(String(localized: "Endpoint origin changed. Saved API key is blocked until re-confirmed.", bundle: .module))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(String(localized: "Trust Endpoint", bundle: .module)) {
+                            store.confirmEndpointOriginBinding(for: existing.id)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
                 Toggle(String(localized: "Append /v1 suffix", bundle: .module), isOn: $appendV1Suffix)
 
                 if kind.wireFormat != .anthropicMessages {

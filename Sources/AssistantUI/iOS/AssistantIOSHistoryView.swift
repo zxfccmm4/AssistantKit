@@ -78,6 +78,14 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                     .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
 
                     Menu {
+                        Toggle(
+                            String(localized: "Include Reasoning in Search", bundle: .module),
+                            isOn: Binding(
+                                get: { assistant.searchIncludesReasoning },
+                                set: { assistant.searchIncludesReasoning = $0 }
+                            )
+                        )
+                        Divider()
                         Button(role: .destructive) {
                             confirmEraseAll = true
                         } label: {
@@ -89,7 +97,7 @@ public struct AssistantIOSHistoryView<MetadataBadges: View>: View {
                     .accessibilityLabel(String(localized: "More", bundle: .module))
                 }
             }
-            .task(id: searchQuery) {
+            .task(id: "\(searchQuery)|\(assistant.searchIncludesReasoning)") {
                 let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else {
                     matchingIDs = nil

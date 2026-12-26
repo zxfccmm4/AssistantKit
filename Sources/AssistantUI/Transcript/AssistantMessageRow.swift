@@ -94,6 +94,14 @@ public struct AssistantUserMessageRow: View {
                         )
                 }
 
+                let userBranches = session.branchChoices(for: message.id)
+                if !userBranches.isEmpty && !session.isStreaming {
+                    AssistantBranchSwitcherPill(choices: userBranches, currentID: message.id) { nodeID in
+                        AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                        session.switchBranch(to: nodeID)
+                    }
+                }
+
                 #if os(macOS)
                 if isHovered {
                     UserMessageHoverActionsView(
@@ -174,6 +182,55 @@ public struct AssistantUserMessageRow: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 240)
         #endif
+    }
+}
+
+// MARK: - Downstream Branch Switcher Pill
+
+private struct AssistantBranchSwitcherPill: View {
+    let choices: [AssistantBranchChoice]
+    let currentID: UUID
+    let onSelect: (UUID) -> Void
+
+    private var currentIndex: Int {
+        choices.firstIndex(where: { $0.nodeID == currentID }) ?? max(0, choices.count - 1)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Button {
+                let prev = currentIndex - 1
+                if prev >= 0 { onSelect(choices[prev].nodeID) }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(currentIndex <= 0)
+
+            Text("\(currentIndex + 1)/\(choices.count)")
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .foregroundStyle(.secondary)
+
+            Button {
+                let next = currentIndex + 1
+                if next < choices.count { onSelect(choices[next].nodeID) }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(currentIndex >= choices.count - 1)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .help(String(localized: "Switch conversation branch", bundle: .module))
     }
 }
 
@@ -362,8 +419,35 @@ public struct AssistantAssistantMessageRow: View {
                     attachments: message.attachments,
                     compact: compact,
                     hapticStrength: assistant.hapticStrength,
-                    onPreview: { previewAttachment = $0 }
+                    onPreview: { previewAttachment = $0 },
+                    onAddToInput: { attachment in
+                        let converted: AssistantAttachment
+                        if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                            let text = String(decoding: data, as: UTF8.self)
+                            converted = AssistantAttachment(
+                                kind: .textFile,
+                                name: attachment.name,
+                                textContent: text,
+                                subtitle: attachment.subtitle
+                            )
+                        } else {
+                            converted = attachment
+                        }
+                        assistant.draftAttachments.append(converted)
+                    }
                 )
+            }
+
+            if !isStreaming && message.stopReason == .lengthLimit {
+                Label(
+                    String(localized: "Reply stopped at the length limit.", bundle: .module),
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
             if !isStreaming && !rewriting {
@@ -420,7 +504,22 @@ public struct AssistantAssistantMessageRow: View {
             }
         }
         .sheet(item: $previewAttachment) { attachment in
-            AttachmentPreviewSheet(attachment: attachment)
+            AttachmentPreviewSheet(
+                attachment: attachment,
+                onAddToInput: attachment.kind == .generatedFile ? { selected in
+                    if let data = selected.resolvedGeneratedFileData {
+                        let text = String(decoding: data, as: UTF8.self)
+                        assistant.draftAttachments.append(
+                            AssistantAttachment(
+                                kind: .textFile,
+                                name: selected.name,
+                                textContent: text,
+                                subtitle: selected.subtitle
+                            )
+                        )
+                    }
+                } : nil
+            )
         }
     }
 
@@ -533,6 +632,7 @@ private struct AssistantMessageAttachmentsBlock: View {
     let compact: Bool
     let hapticStrength: AssistantHapticStrength
     let onPreview: (AssistantAttachment) -> Void
+    var onAddToInput: ((AssistantAttachment) -> Void)?
 
     var body: some View {
         let partitioned = partitionAttachments()
@@ -586,7 +686,7 @@ private struct AssistantMessageAttachmentsBlock: View {
         }
 
         if !partitioned.others.isEmpty {
-            MessageAttachmentsView(attachments: partitioned.others)
+            MessageAttachmentsView(attachments: partitioned.others, onAddToInput: onAddToInput)
         }
     }
 
@@ -645,6 +745,14 @@ private struct AssistantMessageFooterView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
+                }
+            }
+
+            let branches = session.branchChoices(for: message.id)
+            if !branches.isEmpty, canMutate {
+                AssistantBranchSwitcherPill(choices: branches, currentID: message.id) { nodeID in
+                    AssistantHaptics.play(.selection, strength: assistant.hapticStrength)
+                    session.switchBranch(to: nodeID)
                 }
             }
 

@@ -347,6 +347,21 @@ public struct AssistantIOSProviderEditorView: View {
                 }
                 .padding(.vertical, 1)
 
+                if let existing, store.hasOriginMismatch(for: existing.id) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(
+                            String(localized: "Endpoint origin changed. Saved API key is blocked until re-confirmed.", bundle: .module),
+                            systemImage: "exclamationmark.shield.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        Button(String(localized: "Trust Endpoint", bundle: .module)) {
+                            store.confirmEndpointOriginBinding(for: existing.id)
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+
                 Toggle(String(localized: "Append /v1 automatically", bundle: .module), isOn: $appendV1Suffix)
 
                 if kind.wireFormat != .anthropicMessages {

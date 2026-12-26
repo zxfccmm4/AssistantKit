@@ -9,6 +9,8 @@
 import AssistantKit
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
 
 #if os(macOS)
 import AppKit
@@ -63,12 +65,18 @@ public struct AttachmentsBarView: View {
 public struct MessageAttachmentsView: View {
     let attachments: [AssistantAttachment]
     var zoomNamespace: Namespace.ID?
+    var onAddToInput: ((AssistantAttachment) -> Void)?
 
     @State private var previewTarget: AssistantAttachment?
 
-    public init(attachments: [AssistantAttachment], zoomNamespace: Namespace.ID? = nil) {
+    public init(
+        attachments: [AssistantAttachment],
+        zoomNamespace: Namespace.ID? = nil,
+        onAddToInput: ((AssistantAttachment) -> Void)? = nil
+    ) {
         self.attachments = attachments
         self.zoomNamespace = zoomNamespace
+        self.onAddToInput = onAddToInput
     }
 
     public var body: some View {
@@ -81,11 +89,34 @@ public struct MessageAttachmentsView: View {
                         onPreview: { previewTarget = attachment },
                         onRemove: nil
                     )
+                    .contextMenu {
+                        Button {
+                            previewTarget = attachment
+                        } label: {
+                            Label(String(localized: "Preview", bundle: .module), systemImage: "eye")
+                        }
+                        if let onAddToInput, attachment.kind == .generatedFile {
+                            Button {
+                                onAddToInput(attachment)
+                            } label: {
+                                Label(String(localized: "Add to Input", bundle: .module), systemImage: "plus.bubble")
+                            }
+                        }
+                        #if os(macOS)
+                        if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                            Button {
+                                AssistantGeneratedFileExporter.saveWithPanel(name: attachment.name, data: data)
+                            } label: {
+                                Label(String(localized: "Save File…", bundle: .module), systemImage: "square.and.arrow.down")
+                            }
+                        }
+                        #endif
+                    }
                 }
             }
         }
         .sheet(item: $previewTarget) { attachment in
-            AttachmentPreviewSheet(attachment: attachment)
+            AttachmentPreviewSheet(attachment: attachment, onAddToInput: onAddToInput)
                 .assistantZoomTransitionDestination(id: attachment.id, in: zoomNamespace)
         }
     }
@@ -181,10 +212,23 @@ private struct AttachmentChip: View {
 public struct AttachmentPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let attachment: AssistantAttachment
+    var onAddToInput: ((AssistantAttachment) -> Void)?
     @State private var audioPlayer = AudioAttachmentPreviewPlayer()
 
-    public init(attachment: AssistantAttachment) {
+    public init(
+        attachment: AssistantAttachment,
+        onAddToInput: ((AssistantAttachment) -> Void)? = nil
+    ) {
         self.attachment = attachment
+        self.onAddToInput = onAddToInput
+    }
+
+    private var resolvedTextContent: String {
+        if !attachment.textContent.isEmpty { return attachment.textContent }
+        if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return ""
     }
 
     public var body: some View {
@@ -208,11 +252,17 @@ public struct AttachmentPreviewSheet: View {
                     }
                 } else if attachment.kind == .audio {
                     audioPreviewBody
+                } else if attachment.kind == .generatedFile,
+                          attachment.isWebPreviewableHTML,
+                          let data = attachment.resolvedGeneratedFileData,
+                          let html = String(data: data, encoding: .utf8)
+                {
+                    AssistantSandboxedHTMLPreview(html: html)
                 } else {
                     ScrollView {
-                        Text(attachment.textContent.isEmpty
+                        Text(resolvedTextContent.isEmpty
                             ? String(localized: "Empty attachment", bundle: .module)
-                            : attachment.textContent)
+                            : resolvedTextContent)
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -225,10 +275,44 @@ public struct AttachmentPreviewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                if !attachment.textContent.isEmpty {
+                if let onAddToInput, attachment.kind == .generatedFile {
                     ToolbarItem(placement: .automatic) {
                         Button {
-                            AssistantPasteboard.copy(attachment.textContent)
+                            onAddToInput(attachment)
+                            dismiss()
+                        } label: {
+                            Label(String(localized: "Add to Input", bundle: .module), systemImage: "plus.bubble")
+                        }
+                    }
+                }
+                #if os(macOS)
+                if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            AssistantGeneratedFileExporter.saveWithPanel(name: attachment.name, data: data)
+                        } label: {
+                            Label(String(localized: "Save File…", bundle: .module), systemImage: "square.and.arrow.down")
+                        }
+                    }
+                }
+                #endif
+                if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                    ToolbarItem(placement: .automatic) {
+                        ShareLink(
+                            item: AssistantGeneratedFileTransferable(
+                                name: attachment.name,
+                                data: data
+                            ),
+                            preview: SharePreview(attachment.name)
+                        ) {
+                            Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+                if !resolvedTextContent.isEmpty {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            AssistantPasteboard.copy(resolvedTextContent)
                         } label: {
                             Label(String(localized: "Copy", bundle: .module), systemImage: "doc.on.doc")
                         }
@@ -245,7 +329,7 @@ public struct AttachmentPreviewSheet: View {
             audioPlayer.stop()
         }
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 360)
+        .frame(minWidth: 560, minHeight: 400)
         #endif
     }
 
@@ -340,3 +424,174 @@ private final class AudioAttachmentPreviewPlayer: NSObject, AVAudioPlayerDelegat
         }
     }
 }
+
+// MARK: - Generated File Export & Sandboxed HTML Preview
+
+struct AssistantGeneratedFileTransferable: Transferable, Sendable {
+    let name: String
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .data) { item in
+            item.data
+        }
+        .suggestedFileName { $0.name }
+    }
+}
+
+enum AssistantGeneratedFileExporter {
+    #if os(macOS)
+    @MainActor
+    static func saveWithPanel(name: String, data: Data) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        if let ext = (name as NSString).pathExtension.nilIfEmpty,
+           let type = UTType(filenameExtension: ext)
+        {
+            panel.allowedContentTypes = [type]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+    #endif
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Isolated `WKWebView` preview for model-generated HTML artifacts:
+/// uses a non-persistent data store, exposes zero native script bridges,
+/// blocks external navigation, and caps JS dialogs so pages cannot trap the UI.
+@MainActor
+final class SandboxedWebPreviewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    var lastLoadedHTML: String = ""
+    private var dialogCount = 0
+    private let maxDialogs = 3
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.navigationType == .other,
+           let url = navigationAction.request.url,
+           url.scheme == "about"
+        {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable () -> Void
+    ) {
+        guard dialogCount < maxDialogs else {
+            completionHandler()
+            return
+        }
+        dialogCount += 1
+        #if os(macOS)
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: String(localized: "OK", bundle: .module))
+        alert.runModal()
+        completionHandler()
+        #else
+        completionHandler()
+        #endif
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        guard dialogCount < maxDialogs else {
+            completionHandler(false)
+            return
+        }
+        dialogCount += 1
+        #if os(macOS)
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: String(localized: "OK", bundle: .module))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
+        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+        #else
+        completionHandler(false)
+        #endif
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable (String?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+private func makeSandboxedWebView(coordinator: SandboxedWebPreviewCoordinator) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.defaultWebpagePreferences.allowsContentJavaScript = true
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.navigationDelegate = coordinator
+    webView.uiDelegate = coordinator
+    return webView
+}
+
+#if os(macOS)
+struct AssistantSandboxedHTMLPreview: NSViewRepresentable {
+    let html: String
+
+    func makeCoordinator() -> SandboxedWebPreviewCoordinator {
+        SandboxedWebPreviewCoordinator()
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let view = makeSandboxedWebView(coordinator: context.coordinator)
+        context.coordinator.lastLoadedHTML = html
+        view.loadHTMLString(html, baseURL: nil)
+        return view
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        if context.coordinator.lastLoadedHTML != html {
+            context.coordinator.lastLoadedHTML = html
+            nsView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+}
+#elseif canImport(UIKit)
+struct AssistantSandboxedHTMLPreview: UIViewRepresentable {
+    let html: String
+
+    func makeCoordinator() -> SandboxedWebPreviewCoordinator {
+        SandboxedWebPreviewCoordinator()
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let view = makeSandboxedWebView(coordinator: context.coordinator)
+        context.coordinator.lastLoadedHTML = html
+        view.loadHTMLString(html, baseURL: nil)
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if context.coordinator.lastLoadedHTML != html {
+            context.coordinator.lastLoadedHTML = html
+            uiView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+}
+#endif
