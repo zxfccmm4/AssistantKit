@@ -54,7 +54,7 @@ Read https://github.com/zxfccmm4/AssistantKit and integrate it into this project
 | **macOS** | 14.0+ | On-device Apple Intelligence on macOS 26+; Private Cloud Compute on macOS 27+ |
 | **iOS / iPadOS** | 17.0+ | On-device Apple Intelligence on iOS 26+; `.assistantBottomAccessory` on iOS 26.1+ |
 | **Swift / Xcode** | Swift 6.0 / Xcode 26+ | Uses strict concurrency (`Sendable`, `@MainActor`, `@Observable`) |
-| **Dependencies** | `AssistantKit`: None<br>`AssistantUI`: `MarkdownView` (`>= 4.9.1`) | No networking, keychain, or persistence third-party dependencies |
+| **Dependencies** | `AssistantKit`: None<br>`AssistantUI`: `MarkdownView` (`>= 4.9.4`) | No networking, keychain, or persistence third-party dependencies |
 
 ---
 
@@ -67,7 +67,7 @@ Read https://github.com/zxfccmm4/AssistantKit and integrate it into this project
 - **Model Catalog, Capability Overrides & Pinning**: `AIModelCatalog` infers model capabilities (`.visual`, `.auditory`, `.tools`, `.reasoning`, `.developerRole`, `.preservedThinking` via `AssistantModelCapabilities`), supports manual capability overrides in macOS & iOS Settings, splits multi-vendor model IDs (e.g., `anthropic/claude-sonnet-4-6`), supports cross-provider pinned favorites (`pinnedModels`), capability/vendor filtering (`AIModelFilter`), and multi-token search without polluting providers that report explicit `availableModels`.
 - **Apple Intelligence & Private Cloud Compute Tool Bridge**: Integrates Apple's `FoundationModels` (`SystemLanguageModel` on macOS 26+ / iOS 26+ and `PrivateCloudComputeLanguageModel` on macOS 27+ / iOS 27+) with `AssistantFoundationModelsToolProxy` & `AssistantFoundationModelsSchemaSanitizer` bridging all registered `AssistantTool`s and MCP tools cleanly to on-device/PCC inference, plus off-main-thread cached availability & entitlement probes.
 - **Pluggable Custom / Local Inference Backends**: Register custom `AssistantLLMBackend` engines (e.g., `mlx-swift-lm` or `llama.cpp`) on `AssistantManager` without adding dependencies to `AssistantKit`, paired with `AssistantLocalInferenceQueue` (FIFO serial permits, task cancellation, and cooperative `requestOffload()`).
-- **Smooth Streaming Output**: `BalancedEmitter` smooths bursty SSE token chunks, `AssistantMarkdownStreamView` fades out smoothly on idle via `MarkdownView 4.9.1`, and a 2.5s silence timer surfaces a subtle waiting indicator during stalls.
+- **Smooth Streaming Output**: `BalancedEmitter` smooths bursty SSE token chunks, `AssistantMarkdownStreamView` fades out smoothly on idle via `MarkdownView 4.9.4`, and a 2.5s silence timer surfaces a subtle waiting indicator during stalls.
 
 ### Conversation Engine, Multimodal Attachments & Context Management
 - **Keychain-Backed Credentials & Config Exchange**: `AssistantKeychain` (`Security.framework`) stores provider API keys and sensitive MCP HTTP headers under your configured `keychainService`, with non-blocking preloading. `AssistantConfigExchangeBundle` exports/imports providers, MCP servers, and templates as versioned JSON (stripping secrets by default unless explicitly opted in).
@@ -111,7 +111,7 @@ AssistantKit/
 │   │   ├── Storage/                       # AssistantConversationDiskStore (atomic JSON + sidecar blobs + full-text search)
 │   │   ├── Tools/                         # AssistantTool, AssistantToolSet, AssistantApprovalGate, FoundationModelsBridge, AssistantSkills
 │   │   └── Resources/Localizable.xcstrings
-│   └── AssistantUI/                       # SwiftUI components & workspaces (depends on MarkdownView 4.9.1+)
+│   └── AssistantUI/                       # SwiftUI components & workspaces (depends on MarkdownView 4.9.4+)
 │       ├── Composer/                      # UnifiedComposerView, MacComposerTextView, IOSComposerTextView, QuickSettingBarView, ToolApprovalCardView, AttachmentsBarView, Speech
 │       ├── Effects/                       # AssistantConversationCapture, ConversationExportSheet (S/M/L PNG), Metal GPU disintegration FX
 │       ├── History/                       # ConversationHistoryGrouping
@@ -126,7 +126,7 @@ AssistantKit/
 ├── Examples/
 │   └── AssistantDemo/                     # Cross-platform macOS & iOS/iPadOS Demo (Mock SSE + MCP + in-process AssistantLLMBackend)
 └── Tests/
-    └── AssistantKitTests/                 # 54 tests (53 macOS unit tests + iOS Simulator composer focus test)
+    └── AssistantKitTests/                 # 60 tests (59 macOS unit tests + iOS Simulator composer focus test)
 ```
 
 ---
@@ -137,7 +137,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.3.3"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.4.0"),
 ]
 ```
 
@@ -426,7 +426,7 @@ category: general
 
 ## Localization
 
-`AssistantKit` (166 keys), `AssistantUI` (528 keys), and `AssistantDemoShared` (94 keys) all ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
+`AssistantKit` (174 keys), `AssistantUI` (540 keys), and `AssistantDemoShared` (94 keys) all ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
 
 - English (`en`)
 - Simplified Chinese (`zh-Hans`)
@@ -442,7 +442,7 @@ category: general
 swift test
 ```
 
-All 53 macOS unit tests verify OpenAI Chat Completions / Responses / Anthropic protocol payloads & streaming aggregation, Prompt Caching stabilization & reply versions, MCP session/pagination/Keychain/multimodal handling, Apple FoundationModels tool bridging, audio/ImageIO/PDF processing & externalized sidecars, Markdown-aware citation resolution, config exchange redaction, custom `AssistantLLMBackend` & `AssistantLocalInferenceQueue`, provider catalog & capability codecs, haptic persistence, macOS IME composer behavior, tool schemas, approval gates, context compaction, `SKILL.md` lifecycle, image capture, Metal shaders, and safety/performance regressions. An additional iOS Simulator test (`IOSComposerFocusTests`) verifies live UIKit `UITextView` first-responder activation and hit-testing inside `TabView` + `.assistantBottomAccessory`.
+All 59 macOS unit tests verify OpenAI Chat Completions / Responses / Anthropic protocol payloads, streaming aggregation & stop reasons, Prompt Caching trim anchors & reset diagnostics, reply versions & downstream branch trees, `.assistantconv` archive merging, streaming crash-recovery checkpoints, optional reasoning search, tool-generated file sidecars, MCP session/pagination/Keychain/multimodal handling, Apple FoundationModels tool bridging, audio/ImageIO/PDF processing & externalized sidecars, Markdown-aware citation resolution, config exchange redaction & endpoint-origin binding, custom `AssistantLLMBackend` & `AssistantLocalInferenceQueue`, provider catalog & capability codecs, haptic persistence, macOS IME composer & drag-drop behavior, tool schemas, approval gates, context compaction, `SKILL.md` lifecycle, image capture, Metal shaders, and safety/performance regressions. An additional iOS Simulator test (`IOSComposerFocusTests`) verifies live UIKit `UITextView` first-responder activation and hit-testing inside `TabView` + `.assistantBottomAccessory`.
 
 To verify iOS compilation and UI focus tests via `xcodebuild`:
 

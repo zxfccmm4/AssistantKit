@@ -54,7 +54,7 @@
 | **macOS** | 14.0+ | macOS 26+ 支持端侧 Apple Intelligence；macOS 27+ 支持 Private Cloud Compute |
 | **iOS / iPadOS** | 17.0+ | iOS 26+ 支持端侧 Apple Intelligence；iOS 26.1+ 支持 `.assistantBottomAccessory` 底部浮条 |
 | **Swift / Xcode** | Swift 6.0 / Xcode 26+ | 全面适配 Swift 6 严格并发（`Sendable`、`@MainActor`、`@Observable`） |
-| **外部依赖** | `AssistantKit`：无<br>`AssistantUI`：`MarkdownView`（`>= 4.9.1`） | 无额外网络库、数据库或 Keychain 第三方依赖 |
+| **外部依赖** | `AssistantKit`：无<br>`AssistantUI`：`MarkdownView`（`>= 4.9.4`） | 无额外网络库、数据库或 Keychain 第三方依赖 |
 
 ---
 
@@ -67,7 +67,7 @@
 - **模型目录、手动能力覆写与置顶收藏**：`AIModelCatalog` 自动识别视觉/音频/工具/推理/Developer Role/Preserved Thinking 能力（`AssistantModelCapabilities`），支持在 macOS / iOS 设置中手动覆写能力开关、拆分子品牌前缀（如 `anthropic/claude-sonnet-4-6`）、跨服务商置顶收藏（`pinnedModels`）、能力与厂商筛选（`AIModelFilter`）及多关键词搜索。
 - **Apple Intelligence 与 Private Cloud Compute 工具桥接**：集成 `FoundationModels`（macOS 26+ / iOS 26+ 端侧模型与 macOS 27+ / iOS 27+ Private Cloud Compute），通过 `AssistantFoundationModelsToolProxy` 与 `AssistantFoundationModelsSchemaSanitizer` 将任意 `AssistantTool` 及 MCP 工具无缝桥接至端侧/PCC 推理，并后台缓存探测可用性与签名 Entitlement。
 - **可插拔自定义 / 本地推理后端**：宿主可通过 `AssistantLLMBackend` 在 `AssistantManager` 注册自有推理引擎（如 `mlx-swift-lm` / `llama.cpp`），配合 `AssistantLocalInferenceQueue`（FIFO 串行许可、等待者即时取消、协作式 `requestOffload()` 卸载）在不给 `AssistantKit` 增加任何外部依赖的前提下接入本地大模型。
-- **平滑流式渲染与静默感知**：`BalancedEmitter` 对抖动 SSE 分片均衡输出；升级 `MarkdownView 4.9.1` 实现 `AssistantMarkdownStreamView` 静默淡出与滚动条联动，并提供 2.5 秒无响应自动等待提示。
+- **平滑流式渲染与静默感知**：`BalancedEmitter` 对抖动 SSE 分片均衡输出；升级 `MarkdownView 4.9.4` 实现 `AssistantMarkdownStreamView` 静默淡出与滚动条联动，并提供 2.5 秒无响应自动等待提示。
 
 ### 会话引擎、多模态附件与上下文治理
 - **Keychain 凭证与版本化配置交换**：`AssistantKeychain` 按命名空间隔离保存 API Key 及敏感 MCP 请求头，支持异步预热；`AssistantConfigExchangeBundle` 支持以版本化 JSON 导入导出服务商、MCP 服务器与自定义模板（默认自动脱敏剥离密钥，并支持双端 UI 一键操作）。
@@ -111,7 +111,7 @@ AssistantKit/
 │   │   ├── Storage/                       # AssistantConversationDiskStore（原子化 JSON + 外置附件 + 全文检索）
 │   │   ├── Tools/                         # AssistantTool、AssistantToolSet、AssistantApprovalGate、FoundationModelsBridge、AssistantSkills
 │   │   └── Resources/Localizable.xcstrings
-│   └── AssistantUI/                       # SwiftUI 组件与双端工作区（仅依赖 MarkdownView 4.9.1+）
+│   └── AssistantUI/                       # SwiftUI 组件与双端工作区（仅依赖 MarkdownView 4.9.4+）
 │       ├── Composer/                      # UnifiedComposerView、MacComposerTextView、IOSComposerTextView、QuickSettingBarView、审批卡片、附件条、语音听写
 │       ├── Effects/                       # AssistantConversationCapture、ConversationExportSheet（S/M/L 长图导出）、Metal GPU 粒子消散动效
 │       ├── History/                       # ConversationHistoryGrouping
@@ -126,7 +126,7 @@ AssistantKit/
 ├── Examples/
 │   └── AssistantDemo/                     # 跨平台 macOS & iOS/iPadOS Demo（内置 Mock SSE + MCP + 进程内 AssistantLLMBackend）
 └── Tests/
-    └── AssistantKitTests/                 # 54 项测试（53 项 macOS 单元测试 + iOS 模拟器输入框焦点测试）
+    └── AssistantKitTests/                 # 60 项测试（59 项 macOS 单元测试 + iOS 模拟器输入框焦点测试）
 ```
 
 ---
@@ -137,7 +137,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.3.3"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.4.0"),
 ]
 ```
 
@@ -426,7 +426,7 @@ category: general
 
 ## 多语言支持
 
-`AssistantKit`（166 条词条）、`AssistantUI`（528 条词条）与 `AssistantDemoShared`（94 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
+`AssistantKit`（174 条词条）、`AssistantUI`（540 条词条）与 `AssistantDemoShared`（94 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
 
 - 英语（`en`）
 - 简体中文（`zh-Hans`）
@@ -442,7 +442,7 @@ category: general
 swift test
 ```
 
-全部 53 项 macOS 单元测试覆盖 OpenAI Chat Completions / Responses / Anthropic 三协议请求构建与流式聚合、Prompt Caching 前缀稳定与回复历史版本、MCP 会话/分页/Keychain/多模态返回、Apple `FoundationModels` 工具桥接、音频/ImageIO/PDF 处理与外置附件、Markdown 感知引用解析、配置导入导出脱敏、自定义 `AssistantLLMBackend` 与 `AssistantLocalInferenceQueue`、模型目录与能力编解码、触感强度持久化、macOS 中文输入法与快捷键行为、工具 Schema 与审批门控、上下文压缩、`SKILL.md` 生命周期、对话长图导出、Metal 着色器编译及安全/性能回归验证；另含 1 项 iOS 模拟器测试（`IOSComposerFocusTests`），实测验证 `TabView + .assistantBottomAccessory` 展开后的 UIKit `UITextView` First Responder 激活与点击命中。
+全部 59 项 macOS 单元测试覆盖 OpenAI Chat Completions / Responses / Anthropic 三协议请求构建、流式聚合与长度截断原因解析、Prompt Caching 切点复用与失效原因提示、回复历史版本与完整下游分支树、`.assistantconv` 归档合并、流式崩溃恢复草稿、可选思考过程全文搜索、工具生成文件外置 sidecar 与隔离预览、MCP 会话/分页/Keychain/多模态返回、Apple `FoundationModels` 工具桥接、音频/ImageIO/PDF 处理与外置附件、Markdown 感知引用解析、配置导入导出脱敏与端点 Origin 密钥绑定、自定义 `AssistantLLMBackend` 与 `AssistantLocalInferenceQueue`、模型目录与能力编解码、触感强度持久化、macOS 中文输入法/快捷键/拖拽行为、工具 Schema 与审批门控、上下文压缩、`SKILL.md` 生命周期、对话长图导出、Metal 着色器编译及安全/性能回归验证；另含 1 项 iOS 模拟器测试（`IOSComposerFocusTests`），实测验证 `TabView + .assistantBottomAccessory` 展开后的 UIKit `UITextView` First Responder 激活与点击命中。
 
 使用 `xcodebuild` 验证 iOS 模拟器编译：
 
