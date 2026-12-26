@@ -303,6 +303,10 @@ public nonisolated struct AssistantChatMessage: Identifiable, Codable, Equatable
     public var modelLabel: String?
     /// Optional provider-reported token usage (prompt, completion, cached) for this assistant reply.
     public var tokenUsage: LLMTokenUsage?
+    /// Optional provider-reported completion termination reason (e.g. `.lengthLimit`).
+    public var stopReason: LLMStopReason?
+    /// Optional reason why this notice row reports a cloud prompt-cache reset.
+    public var cacheResetReason: AssistantPromptCacheFingerprint.ResetReason?
     /// Prior versions of this assistant reply captured before regeneration or retry.
     public var previousVersions: [AssistantReplyVersion]
 
@@ -321,6 +325,8 @@ public nonisolated struct AssistantChatMessage: Identifiable, Codable, Equatable
         promptTimestamp: String? = nil,
         modelLabel: String? = nil,
         tokenUsage: LLMTokenUsage? = nil,
+        stopReason: LLMStopReason? = nil,
+        cacheResetReason: AssistantPromptCacheFingerprint.ResetReason? = nil,
         previousVersions: [AssistantReplyVersion] = []
     ) {
         self.id = id
@@ -337,12 +343,15 @@ public nonisolated struct AssistantChatMessage: Identifiable, Codable, Equatable
         self.promptTimestamp = promptTimestamp
         self.modelLabel = modelLabel
         self.tokenUsage = tokenUsage
+        self.stopReason = stopReason
+        self.cacheResetReason = cacheResetReason
         self.previousVersions = previousVersions
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, role, text, reasoning, thinkingDuration, thinkingSignature, isPlaceholderText
-        case turnGroupID, toolExecution, attachments, timestamp, promptTimestamp, modelLabel, tokenUsage, previousVersions
+        case turnGroupID, toolExecution, attachments, timestamp, promptTimestamp, modelLabel, tokenUsage
+        case stopReason, cacheResetReason, previousVersions
     }
 
     public init(from decoder: Decoder) throws {
@@ -361,6 +370,8 @@ public nonisolated struct AssistantChatMessage: Identifiable, Codable, Equatable
         promptTimestamp = try c.decodeIfPresent(String.self, forKey: .promptTimestamp)
         modelLabel = try c.decodeIfPresent(String.self, forKey: .modelLabel)
         tokenUsage = try c.decodeIfPresent(LLMTokenUsage.self, forKey: .tokenUsage)
+        stopReason = try c.decodeIfPresent(LLMStopReason.self, forKey: .stopReason)
+        cacheResetReason = try c.decodeIfPresent(AssistantPromptCacheFingerprint.ResetReason.self, forKey: .cacheResetReason)
         previousVersions = try c.decodeIfPresent([AssistantReplyVersion].self, forKey: .previousVersions) ?? []
     }
 
@@ -380,6 +391,8 @@ public nonisolated struct AssistantChatMessage: Identifiable, Codable, Equatable
         try c.encodeIfPresent(promptTimestamp, forKey: .promptTimestamp)
         try c.encodeIfPresent(modelLabel, forKey: .modelLabel)
         try c.encodeIfPresent(tokenUsage, forKey: .tokenUsage)
+        try c.encodeIfPresent(stopReason, forKey: .stopReason)
+        try c.encodeIfPresent(cacheResetReason, forKey: .cacheResetReason)
         if !previousVersions.isEmpty {
             try c.encode(previousVersions, forKey: .previousVersions)
         }

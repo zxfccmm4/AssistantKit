@@ -146,7 +146,10 @@ extension AssistantSession {
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
-            let apiKey = await manager.providerStore.apiKeyAsync(for: config.id)
+            guard let apiKey = try? await manager.providerStore.verifiedAPIKeyForRequest(for: config) else {
+                self.activeTask = nil
+                return
+            }
             _ = await self.compactHistoryInPlace(config: config, apiKey: apiKey, announceNotice: true)
             self.activeTask = nil
         }
@@ -337,6 +340,7 @@ extension AssistantSession {
     nonisolated static func makeToolOutputAttachments(
         images: [LLMImageAttachment],
         audio: [LLMAudioAttachment],
+        files: [AssistantToolFile] = [],
         toolName: String
     ) -> [AssistantAttachment] {
         var built = makeImageAttachments(from: images, defaultNamePrefix: "\(toolName) Image")
@@ -354,16 +358,59 @@ extension AssistantSession {
                 )
             )
         }
+        for file in files {
+            built.append(
+                AssistantAttachment.makeGeneratedFile(
+                    name: file.name,
+                    data: file.data,
+                    mimeType: file.mimeType,
+                    subtitle: file.subtitle
+                )
+            )
+        }
         return built
     }
 
     func appendMessage(_ message: AssistantChatMessage) {
         messages.append(message)
+        if branchTree.hasBranches {
+            branchTree.recordActivePath(messages)
+            persistBranchTree()
+        }
         persistMessages()
     }
 
     func persistMessages() {
         manager?.persistMessages(messages, for: conversationID)
+    }
+
+    func writeStreamingCheckpointIfNeeded(force: Bool = false) {
+        guard isStreaming else { return }
+        let hasContent = !streamText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !streamReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasContent else { return }
+        let now = ContinuousClock.now
+        if !force, let last = lastCheckpointInstant, last.duration(to: now) < .seconds(2) {
+            return
+        }
+        lastCheckpointInstant = now
+        let checkpoint = AssistantStreamingCheckpoint(
+            conversationID: conversationID,
+            afterMessageID: checkpointAfterMessageID ?? messages.last?.id,
+            text: streamText,
+            reasoning: streamReasoning,
+            thinkingDuration: streamThinkingDuration,
+            modelLabel: checkpointModelLabel ?? manager?.activeModelLabel(for: conversationID),
+            updatedAt: Date()
+        )
+        manager?.saveStreamingCheckpoint(checkpoint)
+    }
+
+    func clearStreamingCheckpoint() {
+        lastCheckpointInstant = nil
+        checkpointAfterMessageID = nil
+        checkpointModelLabel = nil
+        manager?.clearStreamingCheckpoint(for: conversationID)
     }
 
     func beginRunToken() -> UInt64 {
@@ -376,6 +423,7 @@ extension AssistantSession {
             return
         }
         cancelStreamSilenceTimer()
+        clearStreamingCheckpoint()
         activeToolStatus = nil
         streamText = ""
         streamReasoning = ""
@@ -385,6 +433,8 @@ extension AssistantSession {
         isStreaming = false
         activeTask = nil
         pendingCarriedVersions = []
+        pendingForkSiblingID = nil
+        pendingTurnGeneratedFiles = []
         manager?.markExecuting(conversationID, running: false)
     }
 }

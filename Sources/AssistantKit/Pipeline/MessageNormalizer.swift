@@ -16,6 +16,38 @@ public nonisolated enum ConversationContextBuilder {
         public let didCompact: Bool
         public let estimatedTokens: Int
         public let tokenBudget: Int
+        /// Updated memoized 70% trim anchors keyed by `(modelKey, tokenBudget)`.
+        public let updatedTrimAnchors: [AssistantPromptTrimAnchor]
+        /// Hash representing the active trim anchor for prompt-cache fingerprinting.
+        public let trimAnchorHash: UInt64?
+        /// True when an existing memoized trim anchor was reused verbatim.
+        public let didReuseTrimAnchor: Bool
+        /// Stable hash of conversation history turns before the final user turn (used for cache-reset detection).
+        public let historyPrefixHash: UInt64
+
+        public init(
+            systemPrompt: String,
+            turns: [LLMConversationTurn],
+            didPrune: Bool,
+            didCompact: Bool,
+            estimatedTokens: Int,
+            tokenBudget: Int,
+            updatedTrimAnchors: [AssistantPromptTrimAnchor] = [],
+            trimAnchorHash: UInt64? = nil,
+            didReuseTrimAnchor: Bool = false,
+            historyPrefixHash: UInt64 = 0
+        ) {
+            self.systemPrompt = systemPrompt
+            self.turns = turns
+            self.didPrune = didPrune
+            self.didCompact = didCompact
+            self.estimatedTokens = estimatedTokens
+            self.tokenBudget = tokenBudget
+            self.updatedTrimAnchors = updatedTrimAnchors
+            self.trimAnchorHash = trimAnchorHash
+            self.didReuseTrimAnchor = didReuseTrimAnchor
+            self.historyPrefixHash = historyPrefixHash
+        }
     }
 
     /// Keeps both the head (headers/context) and tail (error lines/status)
@@ -68,7 +100,9 @@ public nonisolated enum ConversationContextBuilder {
         tokenBudget: Int,
         compactedSummary: String? = nil,
         compactedUpToMessageID: UUID? = nil,
-        includeUserMessageTimestamps: Bool = true
+        includeUserMessageTimestamps: Bool = true,
+        modelKey: String? = nil,
+        existingTrimAnchors: [AssistantPromptTrimAnchor] = []
     ) -> PreparedContext {
         let effectiveBudget = max(4_000, tokenBudget)
 
@@ -90,12 +124,60 @@ public nonisolated enum ConversationContextBuilder {
         }
 
         let recentWindow = 24
-        let recentCutoff = max(0, activeMessages.count - recentWindow)
         let toolsTokens = tools.reduce(0) { acc, tool in
             acc + estimateTokens(tool.name) + estimateTokens(tool.description) + (tool.inputSchemaJSON.count / 4)
         }
         let baseSystemTokens = estimateTokens(effectiveSystemPrompt)
 
+        // Reuse a previously memoized 70% trim anchor for `(modelKey, effectiveBudget)` when
+        // its cut point still exists and the evicted prefix hash is unchanged.
+        var nextAnchors = existingTrimAnchors
+        if let modelKey, !modelKey.isEmpty,
+           let anchor = existingTrimAnchors.first(where: { $0.modelKey == modelKey && $0.tokenBudget == effectiveBudget }),
+           let cutIdx = activeMessages.firstIndex(where: { $0.id == anchor.firstKeptMessageID }),
+           cutIdx > 0
+        {
+            let currentEvictedHash = hashMessages(activeMessages[..<cutIdx])
+            if currentEvictedHash == anchor.evictedPrefixHash {
+                let keptSlice = Array(activeMessages[cutIdx...])
+                let keptCutoff = max(0, keptSlice.count - recentWindow)
+                let tier0RecentCap = min(64_000, max(28_000, effectiveBudget / 4))
+                let rawKept = buildGroupedTurns(
+                    from: keptSlice,
+                    recentCutoff: keptCutoff,
+                    recentToolCap: tier0RecentCap,
+                    olderToolCap: 10_000,
+                    includeUserMessageTimestamps: includeUserMessageTimestamps
+                )
+                let normalizedKept = normalizeTurns(rawKept)
+                let anchorSystemPrompt = anchor.digestText.isEmpty
+                    ? effectiveSystemPrompt
+                    : effectiveSystemPrompt + "\n\n" + anchor.digestText
+                let anchorTokens = estimateTokens(anchorSystemPrompt) + toolsTokens + normalizedKept.reduce(0) { $0 + estimateTurnTokens($1) }
+                if anchorTokens <= effectiveBudget {
+                    let anchorHash = AssistantEndpointSecurity.stableHash([
+                        modelKey,
+                        String(effectiveBudget),
+                        anchor.firstKeptMessageID.uuidString,
+                        String(anchor.evictedPrefixHash),
+                    ])
+                    return PreparedContext(
+                        systemPrompt: anchorSystemPrompt,
+                        turns: normalizedKept,
+                        didPrune: true,
+                        didCompact: didCompact,
+                        estimatedTokens: anchorTokens,
+                        tokenBudget: effectiveBudget,
+                        updatedTrimAnchors: nextAnchors,
+                        trimAnchorHash: anchorHash,
+                        didReuseTrimAnchor: true,
+                        historyPrefixHash: hashHistoryPrefix(normalizedKept)
+                    )
+                }
+            }
+        }
+
+        let recentCutoff = max(0, activeMessages.count - recentWindow)
         let tier0RecentCap = min(64_000, max(28_000, effectiveBudget / 4))
         let tiers: [(recentCap: Int, olderCap: Int)] = [
             (tier0RecentCap, 10_000),
@@ -125,13 +207,20 @@ public nonisolated enum ConversationContextBuilder {
         var currentTotal = baseSystemTokens + toolsTokens + turnTokens.reduce(0, +)
 
         if currentTotal <= effectiveBudget {
+            if let modelKey, !modelKey.isEmpty {
+                nextAnchors.removeAll { $0.modelKey == modelKey && $0.tokenBudget == effectiveBudget }
+            }
             return PreparedContext(
                 systemPrompt: effectiveSystemPrompt,
                 turns: normalizedTurns,
                 didPrune: false,
                 didCompact: didCompact,
                 estimatedTokens: currentTotal,
-                tokenBudget: effectiveBudget
+                tokenBudget: effectiveBudget,
+                updatedTrimAnchors: nextAnchors,
+                trimAnchorHash: nil,
+                didReuseTrimAnchor: false,
+                historyPrefixHash: hashHistoryPrefix(normalizedTurns)
             )
         }
 
@@ -161,7 +250,11 @@ public nonisolated enum ConversationContextBuilder {
                     didPrune: false,
                     didCompact: didCompact,
                     estimatedTokens: currentTotal,
-                    tokenBudget: effectiveBudget
+                    tokenBudget: effectiveBudget,
+                    updatedTrimAnchors: nextAnchors,
+                    trimAnchorHash: nil,
+                    didReuseTrimAnchor: false,
+                    historyPrefixHash: hashHistoryPrefix(normalizedTurns)
                 )
             }
             if !anyCandidate {
@@ -176,15 +269,21 @@ public nonisolated enum ConversationContextBuilder {
                 didPrune: false,
                 didCompact: didCompact,
                 estimatedTokens: currentTotal,
-                tokenBudget: effectiveBudget
+                tokenBudget: effectiveBudget,
+                updatedTrimAnchors: nextAnchors,
+                trimAnchorHash: nil,
+                didReuseTrimAnchor: false,
+                historyPrefixHash: hashHistoryPrefix(normalizedTurns)
             )
         }
 
+        // Cut earlier turns down to ~70% of the budget so subsequent turns keep a stable cached prefix.
+        let targetAfterTrim = max(4_000, Int(Double(effectiveBudget) * 0.70))
         let upperBound = normalizedTurns.count - 1
         var evictEnd = 0
         var current = currentTotal
 
-        while evictEnd < upperBound, current > effectiveBudget {
+        while evictEnd < upperBound, current > targetAfterTrim {
             current -= turnTokens[evictEnd]
             evictEnd += 1
         }
@@ -206,7 +305,11 @@ public nonisolated enum ConversationContextBuilder {
                 didPrune: false,
                 didCompact: didCompact,
                 estimatedTokens: currentTotal,
-                tokenBudget: effectiveBudget
+                tokenBudget: effectiveBudget,
+                updatedTrimAnchors: nextAnchors,
+                trimAnchorHash: nil,
+                didReuseTrimAnchor: false,
+                historyPrefixHash: hashHistoryPrefix(normalizedTurns)
             )
         }
 
@@ -238,17 +341,46 @@ public nonisolated enum ConversationContextBuilder {
             summaryTokens += cost
         }
 
+        var digest = ""
         var updatedSystemPrompt = effectiveSystemPrompt
         if !summaryLines.isEmpty {
-            let digest = """
+            let candidateDigest = """
             [Earlier conversation turns condensed due to context limit]
             \(summaryLines.joined(separator: "\n"))
             """
-            let digestTokens = estimateTokens(digest)
+            let digestTokens = estimateTokens(candidateDigest)
             if current + digestTokens <= effectiveBudget {
-                updatedSystemPrompt += "\n\n" + digest
+                digest = candidateDigest
+                updatedSystemPrompt += "\n\n" + candidateDigest
                 current += digestTokens
             }
+        }
+
+        var anchorHash: UInt64?
+        if let modelKey, !modelKey.isEmpty,
+           let firstKeptID = firstKeptMessageID(in: activeMessages, evictedTurnCount: evictEnd),
+           let cutIdx = activeMessages.firstIndex(where: { $0.id == firstKeptID }),
+           cutIdx > 0
+        {
+            let evictedPrefixHash = hashMessages(activeMessages[..<cutIdx])
+            let anchor = AssistantPromptTrimAnchor(
+                modelKey: modelKey,
+                tokenBudget: effectiveBudget,
+                firstKeptMessageID: firstKeptID,
+                evictedPrefixHash: evictedPrefixHash,
+                digestText: digest
+            )
+            nextAnchors.removeAll { $0.modelKey == modelKey && $0.tokenBudget == effectiveBudget }
+            nextAnchors.append(anchor)
+            if nextAnchors.count > 8 {
+                nextAnchors.removeFirst(nextAnchors.count - 8)
+            }
+            anchorHash = AssistantEndpointSecurity.stableHash([
+                modelKey,
+                String(effectiveBudget),
+                firstKeptID.uuidString,
+                String(evictedPrefixHash),
+            ])
         }
 
         return PreparedContext(
@@ -257,8 +389,96 @@ public nonisolated enum ConversationContextBuilder {
             didPrune: true,
             didCompact: didCompact,
             estimatedTokens: current,
-            tokenBudget: effectiveBudget
+            tokenBudget: effectiveBudget,
+            updatedTrimAnchors: nextAnchors,
+            trimAnchorHash: anchorHash,
+            didReuseTrimAnchor: false,
+            historyPrefixHash: hashHistoryPrefix(remaining)
         )
+    }
+
+    /// Computes a deterministic hash of conversation messages (excluding `.notice`/`.error` rows).
+    public static func hashMessages<C: Collection>(_ messages: C) -> UInt64 where C.Element == AssistantChatMessage {
+        var parts: [String] = []
+        for msg in messages where msg.role != .notice && msg.role != .error {
+            parts.append(msg.id.uuidString)
+            parts.append(msg.role.rawValue)
+            parts.append(msg.isPlaceholderText ? "" : msg.text)
+            if !msg.reasoning.isEmpty {
+                parts.append(msg.reasoning)
+            }
+            if let exec = msg.toolExecution {
+                parts.append(exec.callID)
+                parts.append(exec.status.rawValue)
+                parts.append(exec.output)
+            }
+            for att in msg.attachments where att.kind != .generatedFile {
+                parts.append(att.id.uuidString)
+                parts.append(att.kind.rawValue)
+                parts.append(att.name)
+            }
+        }
+        return AssistantEndpointSecurity.stableHash(parts)
+    }
+
+    /// Computes a deterministic hash of normalized turns prior to the trailing user turn.
+    public static func hashHistoryPrefix(_ turns: [LLMConversationTurn]) -> UInt64 {
+        let prefixEnd: Int
+        if let last = turns.last, case .user = last {
+            prefixEnd = turns.count - 1
+        } else {
+            prefixEnd = turns.count
+        }
+        guard prefixEnd > 0 else { return 0 }
+        var parts: [String] = []
+        for turn in turns[..<prefixEnd] {
+            switch turn {
+            case let .user(text, images, audio):
+                parts.append("u")
+                parts.append(text)
+                parts.append(String(images.count))
+                parts.append(String(audio.count))
+            case let .assistant(text, reasoning, calls, sig):
+                parts.append("a")
+                parts.append(text)
+                parts.append(reasoning)
+                parts.append(sig ?? "")
+                for call in calls {
+                    parts.append(call.id)
+                    parts.append(call.name)
+                    parts.append(call.argumentsJSON)
+                }
+            case let .toolResult(id, name, content):
+                parts.append("t")
+                parts.append(id)
+                parts.append(name)
+                parts.append(content)
+            }
+        }
+        return AssistantEndpointSecurity.stableHash(parts)
+    }
+
+    /// Maps an evicted turn count back to the first kept user message boundary ID so anchor
+    /// reuse never cuts inside an assistant/tool group.
+    private static func firstKeptMessageID(in messages: [AssistantChatMessage], evictedTurnCount: Int) -> UUID? {
+        var userIndices: [Int] = []
+        for (idx, msg) in messages.enumerated() where msg.role == .user {
+            userIndices.append(idx)
+        }
+        guard !userIndices.isEmpty else { return nil }
+        // Approximate turn count consumed by each user boundary via progressive grouping.
+        var turnCount = 0
+        for (uPos, msgIdx) in userIndices.enumerated() {
+            if uPos > 0 {
+                let slice = Array(messages[userIndices[uPos - 1] ..< msgIdx])
+                turnCount += normalizeTurns(buildGroupedTurns(from: slice, recentCutoff: 0)).count
+            }
+            if turnCount >= evictedTurnCount && msgIdx > 0 {
+                return messages[msgIdx].id
+            }
+        }
+        let lastUserIdx = userIndices[userIndices.count - 1]
+        return lastUserIdx > 0 ? messages[lastUserIdx].id : nil
     }
 
     static func buildGroupedTurns(
@@ -283,6 +503,9 @@ public nonisolated enum ConversationContextBuilder {
                     case .contextSnapshot, .textFile:
                         let block = attachment.formattedPromptBlock()
                         if !block.isEmpty { textParts.append(block) }
+                    case .generatedFile:
+                        // Never replay generated output files back into the model context.
+                        break
                     case .image:
                         if let data = attachment.imageData {
                             images.append(LLMImageAttachment(data: data, mimeType: attachment.mimeType ?? "image/png"))
@@ -512,7 +735,7 @@ public nonisolated enum ConversationContextBuilder {
                         ?? "wav"
                     audio.append(LLMAudioAttachment(data: data, format: format, mimeType: att.mimeType))
                 }
-            case .contextSnapshot, .textFile:
+            case .contextSnapshot, .textFile, .generatedFile:
                 break
             }
         }

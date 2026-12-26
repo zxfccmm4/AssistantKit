@@ -109,15 +109,20 @@ public nonisolated struct AssistantConfigExchangeBundle: Codable, Equatable, Sen
         self.templates = try c.decodeIfPresent([AssistantChatTemplate].self, forKey: .templates) ?? []
     }
 
-    /// Returns a copy guaranteed to contain zero API keys and zero sensitive HTTP headers.
+    /// Returns a copy guaranteed to contain zero API keys, sensitive HTTP headers,
+    /// URL credentials, credential query parameters, or sensitive extra body fields.
     public func redacted() -> AssistantConfigExchangeBundle {
         let safeProviders = providers.map { provider -> AIProviderConfig in
             var copy = provider
+            copy.baseURL = AssistantEndpointSecurity.redactURL(provider.baseURL)
             copy.customHeaders = AssistantMCPService.partitionHeaders(provider.customHeaders).nonSensitive
+            copy.additionalBodyFields = AssistantEndpointSecurity.sanitizeAdditionalBodyFields(provider.additionalBodyFields)
+            copy.boundEndpointOrigin = nil
             return copy
         }
         let safeServers = mcpServers.map { server -> AssistantMCPServerConfig in
             var copy = server
+            copy.endpointURL = AssistantEndpointSecurity.redactURL(server.endpointURL)
             copy.headers = AssistantMCPService.partitionHeaders(server.headers).nonSensitive
             return copy
         }

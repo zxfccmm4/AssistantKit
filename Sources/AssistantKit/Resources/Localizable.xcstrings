@@ -716,6 +716,40 @@
         }
       }
     },
+    "Blocked sending saved API key for %@: endpoint changed from %@ to %@. Re-confirm the key in AI Providers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked sending saved API key for %@: endpoint changed from %@ to %@. Re-confirm the key in AI Providers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の保存済み API キーの送信をブロックしました：エンドポイントが %@ から %@ に変更されています。AI プロバイダー設定で再確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 저장된 API 키 전송을 차단했습니다. 엔드포인트가 %@에서 %@(으)로 변경되었습니다. AI 공급자 설정에서 다시 확인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已阻止为 %@ 发送已保存的 API 密钥：端点已从 %@ 变更为 %@。请在 AI 服务商设置中重新确认。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已阻止為 %@ 傳送已儲存的 API 金鑰：端點已從 %@ 變更為 %@。請在 AI 供應商設定中重新確認。"
+          }
+        }
+      }
+    },
     "Break down a complex task step by step": {
       "localizations": {
         "en": {
@@ -3266,6 +3300,210 @@
         }
       }
     },
+    "Prompt cache reset: available tools changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: available tools changed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：利用可能なツールが変更されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 사용 가능한 도구가 변경되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：可用工具已变更。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：可用工具已變更。"
+          }
+        }
+      }
+    },
+    "Prompt cache reset: earlier messages changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: earlier messages changed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：過去のメッセージが変更されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 이전 메시지가 변경되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：较早消息内容已变更。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：較早訊息內容已變更。"
+          }
+        }
+      }
+    },
+    "Prompt cache reset: earlier turns trimmed to fit context.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: earlier turns trimmed to fit context."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：コンテキスト上限に収めるため過去のターンを整理しました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 컨텍스트 한도에 맞추기 위해 이전 대화가 정리되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：较早对话已裁剪以适应上下文长度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：較早對話已裁剪以適應上下文長度。"
+          }
+        }
+      }
+    },
+    "Prompt cache reset: model changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: model changed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：モデルが変更されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 모델이 변경되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：模型已切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：模型已切換。"
+          }
+        }
+      }
+    },
+    "Prompt cache reset: request settings changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: request settings changed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：リクエスト設定が変更されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 요청 설정이 변경되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：请求设置已变更。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：請求設定已變更。"
+          }
+        }
+      }
+    },
+    "Prompt cache reset: system prompt changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt cache reset: system prompt changed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュがリセットされました：システムプロンプトが変更されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 초기화되었습니다: 시스템 프롬프트가 변경되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存已重置：系统提示词已变更。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取已重置：系統提示詞已變更。"
+          }
+        }
+      }
+    },
     "ProxyCommand": {
       "localizations": {
         "en": {
@@ -3398,6 +3636,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "原因"
+          }
+        }
+      }
+    },
+    "Recovered partial reply after unexpected interruption.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recovered partial reply after unexpected interruption."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予期しない中断前の返信の一部を復元しました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예기치 않은 중단 이전의 답변 일부를 복구했습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从意外中断中恢复部分回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已從意外中斷中恢復部分回覆。"
           }
         }
       }

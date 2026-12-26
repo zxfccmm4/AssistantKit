@@ -13,6 +13,69 @@
 
 import Foundation
 
+// MARK: - Stop Reason Metadata
+
+public nonisolated enum LLMStopReason: Equatable, Hashable, Codable, Sendable {
+    case endTurn
+    case lengthLimit
+    case toolUse
+    case contentFilter
+    case other(String)
+
+    public init?(wireValue: String?) {
+        guard let raw = wireValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty
+        else { return nil }
+        switch raw {
+        case "stop", "end_turn", "stop_sequence", "completed":
+            self = .endTurn
+        case "length", "max_tokens", "max_output_tokens", "incomplete":
+            self = .lengthLimit
+        case "tool_calls", "tool_use":
+            self = .toolUse
+        case "content_filter", "refusal":
+            self = .contentFilter
+        default:
+            self = .other(raw)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, value
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let raw = try? single.decode(String.self)
+        {
+            self = LLMStopReason(wireValue: raw) ?? .other(raw)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "endTurn": self = .endTurn
+        case "lengthLimit": self = .lengthLimit
+        case "toolUse": self = .toolUse
+        case "contentFilter": self = .contentFilter
+        default:
+            let val = try c.decodeIfPresent(String.self, forKey: .value) ?? kind
+            self = .other(val)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var single = encoder.singleValueContainer()
+        switch self {
+        case .endTurn: try single.encode("stop")
+        case .lengthLimit: try single.encode("length")
+        case .toolUse: try single.encode("tool_calls")
+        case .contentFilter: try single.encode("content_filter")
+        case let .other(value): try single.encode(value)
+        }
+    }
+}
+
 // MARK: - Token Usage Metadata
 
 public nonisolated struct LLMTokenUsage: Equatable, Hashable, Codable, Sendable {

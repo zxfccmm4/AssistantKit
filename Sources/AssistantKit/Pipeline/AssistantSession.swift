@@ -64,6 +64,8 @@ public final class AssistantSession {
     /// Session-scoped 1-based reference URL table used by `AssistantCitationResolver`
     /// to link `[^1]` / `[^1, 2]` citations returned by search/retrieval tools.
     public internal(set) var linkedReferences: [Int: String] = [:]
+    /// Non-destructive branch tree populated lazily when a conversation forks via Retry or Edit.
+    public internal(set) var branchTree = AssistantConversationBranchTree()
 
     /// Stable message ID for the live streaming assistant prose row.
     public let liveStreamMessageID = UUID()
@@ -78,6 +80,15 @@ public final class AssistantSession {
     var onDeviceExchangeCount = 0
     /// Reply versions captured before a regenerate/retry to carry onto the replacement reply.
     @ObservationIgnored var pendingCarriedVersions: [AssistantReplyVersion] = []
+    /// First sibling node ID being replaced by an active retry/regenerate so the new reply forks beside it.
+    @ObservationIgnored var pendingForkSiblingID: UUID?
+    /// Generated file attachments returned by tools in the current turn, attached below the final reply.
+    @ObservationIgnored var pendingTurnGeneratedFiles: [AssistantAttachment] = []
+    /// Last time a streaming crash-recovery checkpoint was persisted to disk.
+    @ObservationIgnored var lastCheckpointInstant: ContinuousClock.Instant?
+    @ObservationIgnored var checkpointAfterMessageID: UUID?
+    @ObservationIgnored var checkpointModelLabel: String?
+    @ObservationIgnored private let lifecycleObserverBag = LifecycleObserverBag()
     /// Fires a subtle "Waiting for response…" indicator if streaming stalls > 2.5s without progress.
     @ObservationIgnored var streamSilenceTask: Task<Void, Never>?
     @ObservationIgnored var lastStreamProgressInstant: ContinuousClock.Instant = .now
@@ -106,11 +117,14 @@ public final class AssistantSession {
         messages: [AssistantChatMessage],
         manager: AssistantManager,
         remoteClient: RemoteLLMClient = RemoteLLMClient(),
-        isLoadingMessages: Bool = false
+        isLoadingMessages: Bool = false,
+        branchTree: AssistantConversationBranchTree = AssistantConversationBranchTree(),
+        pendingCheckpoint: AssistantStreamingCheckpoint? = nil
     ) {
         self.conversationID = conversationID
         let sanitized = Self.sanitizeInterruptedToolExecutions(messages)
         self.messages = sanitized.messages
+        self.branchTree = branchTree
         self.manager = manager
         self.remoteClient = remoteClient
         self.isLoadingMessages = isLoadingMessages
@@ -118,15 +132,96 @@ public final class AssistantSession {
         if sanitized.didChange {
             persistMessages()
         }
+        if !isLoadingMessages, let pendingCheckpoint {
+            recoverStreamingCheckpointIfNeeded(pendingCheckpoint)
+        }
+        registerLifecycleCheckpointObservers()
     }
 
-    internal func hydrateMessagesFromDisk(_ loaded: [AssistantChatMessage]) {
+    internal func hydrateMessagesFromDisk(
+        _ loaded: [AssistantChatMessage],
+        branchTree loadedTree: AssistantConversationBranchTree? = nil,
+        pendingCheckpoint: AssistantStreamingCheckpoint? = nil
+    ) {
         isLoadingMessages = false
         if messages.isEmpty, !loaded.isEmpty {
             let sanitized = Self.sanitizeInterruptedToolExecutions(loaded)
             messages = sanitized.messages
             if sanitized.didChange {
                 persistMessages()
+            }
+        }
+        if let loadedTree, !loadedTree.isEmpty, branchTree.isEmpty {
+            branchTree = loadedTree
+        }
+        if let pendingCheckpoint {
+            recoverStreamingCheckpointIfNeeded(pendingCheckpoint)
+        }
+    }
+
+    private func recoverStreamingCheckpointIfNeeded(_ checkpoint: AssistantStreamingCheckpoint) {
+        defer { manager?.clearStreamingCheckpoint(for: conversationID) }
+        let partialText = checkpoint.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let partialReasoning = checkpoint.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !partialText.isEmpty || !partialReasoning.isEmpty else { return }
+
+        // Avoid duplicating a reply that was already flushed right before shutdown.
+        if let last = messages.last, last.role == .assistant {
+            let lastText = last.trimmedText
+            if !partialText.isEmpty && (lastText == partialText || lastText.hasPrefix(partialText)) {
+                return
+            }
+            if partialText.isEmpty && !partialReasoning.isEmpty && last.trimmedReasoning == partialReasoning {
+                return
+            }
+        }
+        appendMessage(
+            AssistantChatMessage(
+                role: .assistant,
+                text: partialText.isEmpty ? "." : partialText,
+                reasoning: partialReasoning,
+                thinkingDuration: checkpoint.thinkingDuration,
+                isPlaceholderText: partialText.isEmpty,
+                timestamp: checkpoint.updatedAt,
+                modelLabel: checkpoint.modelLabel
+            )
+        )
+        appendMessage(
+            AssistantChatMessage(
+                role: .notice,
+                text: String(localized: "Recovered partial reply after unexpected interruption.", bundle: .module)
+            )
+        )
+    }
+
+    private func registerLifecycleCheckpointObservers() {
+        #if os(iOS)
+        let names: [Notification.Name] = [Notification.Name("UIApplicationDidEnterBackgroundNotification")]
+        #elseif os(macOS)
+        let names: [Notification.Name] = [Notification.Name("NSApplicationWillTerminateNotification")]
+        #else
+        let names: [Notification.Name] = []
+        #endif
+        for name in names {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.writeStreamingCheckpointIfNeeded(force: true)
+                }
+            }
+            lifecycleObserverBag.append(token)
+        }
+    }
+
+    private final class LifecycleObserverBag: @unchecked Sendable {
+        private var tokens: [any NSObjectProtocol] = []
+
+        func append(_ token: any NSObjectProtocol) {
+            tokens.append(token)
+        }
+
+        deinit {
+            for token in tokens {
+                NotificationCenter.default.removeObserver(token)
             }
         }
     }
@@ -395,6 +490,7 @@ public final class AssistantSession {
         guard !isStreaming else { return }
         guard let userIdx = messages.lastIndex(where: { $0.role == .user }) else { return }
         pendingCarriedVersions = capturePreviousVersions(afterUserIndex: userIdx, preferredTargetID: nil)
+        prepareBranchFork(afterUserIndex: userIdx)
         if userIdx + 1 < messages.count {
             messages.removeSubrange((userIdx + 1)...)
         }
@@ -409,6 +505,7 @@ public final class AssistantSession {
               let userIdx = messages[...targetIdx].lastIndex(where: { $0.role == .user })
         else { return }
         pendingCarriedVersions = capturePreviousVersions(afterUserIndex: userIdx, preferredTargetID: messageID)
+        prepareBranchFork(afterUserIndex: userIdx)
         if userIdx + 1 < messages.count {
             messages.removeSubrange((userIdx + 1)...)
         }
@@ -416,6 +513,60 @@ public final class AssistantSession {
         onDeviceSessionBox = nil
         persistMessages()
         startInference()
+    }
+
+    private func prepareBranchFork(afterUserIndex userIdx: Int) {
+        guard userIdx + 1 < messages.count else {
+            pendingForkSiblingID = nil
+            return
+        }
+        let firstReplaced = messages[(userIdx + 1)...].first { $0.role == .assistant || $0.role == .toolCall }
+        guard let firstReplaced else {
+            pendingForkSiblingID = nil
+            return
+        }
+        branchTree.recordActivePath(messages)
+        pendingForkSiblingID = firstReplaced.id
+    }
+
+    /// Returns sibling branch choices when `messageID` sits at a fork point (>1 branch).
+    public func branchChoices(for messageID: UUID) -> [AssistantBranchChoice] {
+        guard branchTree.hasBranches else { return [] }
+        return branchTree.siblingChoices(for: messageID)
+    }
+
+    /// Switches the active conversation path to the sibling branch identified by `nodeID`,
+    /// preserving the outgoing path and all downstream messages untouched.
+    public func switchBranch(to nodeID: UUID) {
+        guard !isStreaming else { return }
+        branchTree.recordActivePath(messages)
+        guard let switched = branchTree.selectBranch(nodeID: nodeID), !switched.isEmpty else { return }
+        messages = switched
+        invalidateCompactionIfBoundaryRemoved()
+        onDeviceSessionBox = nil
+        persistMessages()
+        persistBranchTree()
+    }
+
+    func appendAssistantReplyWithBranching(_ reply: AssistantChatMessage) {
+        if let siblingID = pendingForkSiblingID {
+            pendingForkSiblingID = nil
+            branchTree.forkSibling(of: siblingID, with: reply)
+            messages.append(reply)
+            persistMessages()
+            persistBranchTree()
+        } else {
+            messages.append(reply)
+            if branchTree.hasBranches {
+                branchTree.recordActivePath(messages)
+                persistBranchTree()
+            }
+            persistMessages()
+        }
+    }
+
+    func persistBranchTree() {
+        manager?.persistBranchTree(branchTree, for: conversationID)
     }
 
     /// Restores a previously saved version of an assistant reply, archiving the current
@@ -525,19 +676,25 @@ public final class AssistantSession {
         guard !trimmed.isEmpty, !isStreaming,
               let index = messages.firstIndex(where: { $0.id == messageID && $0.role == .user })
         else { return }
-        var updatedList = messages
-        updatedList[index].text = trimmed
-        if let newAttachments {
-            updatedList[index].attachments = newAttachments
-        }
-        updatedList[index].timestamp = Date()
-        if index + 1 < updatedList.count {
-            updatedList.removeSubrange((index + 1)...)
-        }
+        branchTree.recordActivePath(messages)
+        let original = messages[index]
+        let forkedUser = AssistantChatMessage(
+            id: UUID(),
+            role: .user,
+            text: trimmed,
+            attachments: newAttachments ?? original.attachments,
+            timestamp: Date(),
+            promptTimestamp: original.promptTimestamp
+        )
+        branchTree.forkSibling(of: original.id, with: forkedUser)
+        pendingForkSiblingID = nil
+        var updatedList = Array(messages[..<index])
+        updatedList.append(forkedUser)
         messages = updatedList
         invalidateCompactionIfBoundaryRemoved()
         onDeviceSessionBox = nil
         persistMessages()
+        persistBranchTree()
         startInference()
     }
 

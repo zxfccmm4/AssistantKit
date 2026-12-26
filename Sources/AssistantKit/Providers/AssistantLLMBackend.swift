@@ -53,6 +53,7 @@ public nonisolated enum AssistantLLMBackendEvent: Sendable {
     case imageGenerated(LLMImageAttachment)
     case thinkingSignature(String)
     case usage(LLMTokenUsage)
+    case stopReason(LLMStopReason)
 }
 
 // MARK: - Pluggable Backend Protocol

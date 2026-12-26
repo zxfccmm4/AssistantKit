@@ -62,6 +62,11 @@ public final class AssistantManager {
         didSet { defaults.set(inlineActivityStepsEnabled, forKey: inlineActivityStepsKey) }
     }
 
+    /// Includes model reasoning text when searching conversation history.
+    public var searchIncludesReasoning: Bool {
+        didSet { defaults.set(searchIncludesReasoning, forKey: searchIncludesReasoningKey) }
+    }
+
     /// Keyboard send shortcut mode (`Return` vs `⌘ + Return` to send).
     public var composerSendBehavior: AssistantComposerSendBehavior {
         didSet { defaults.set(composerSendBehavior.rawValue, forKey: composerSendBehaviorKey) }
@@ -215,6 +220,7 @@ public final class AssistantManager {
     private let autoCompactContextKey: String
     private let contextBudgetKey: String
     private let inlineActivityStepsKey: String
+    private let searchIncludesReasoningKey: String
     private let enabledToolGroupsKey: String
     private let composerSendBehaviorKey: String
     private let hapticStrengthKey: String
@@ -290,6 +296,7 @@ public final class AssistantManager {
         self.autoCompactContextKey = "\(ns).autoCompactContext"
         self.contextBudgetKey = "\(ns).contextTokenBudget"
         self.inlineActivityStepsKey = "\(ns).inlineActivitySteps"
+        self.searchIncludesReasoningKey = "\(ns).searchIncludesReasoning"
         self.enabledToolGroupsKey = "\(ns).enabledToolGroups"
         self.composerSendBehaviorKey = "\(ns).composerSendBehavior"
         self.hapticStrengthKey = "\(ns).hapticStrength"
@@ -304,6 +311,7 @@ public final class AssistantManager {
         let savedBudget = defaults.integer(forKey: contextBudgetKey)
         self.contextTokenBudget = savedBudget > 0 ? savedBudget : configuration.defaultContextTokenBudget
         self.inlineActivityStepsEnabled = defaults.bool(forKey: inlineActivityStepsKey)
+        self.searchIncludesReasoning = defaults.bool(forKey: searchIncludesReasoningKey)
         if let rawSendBehavior = defaults.string(forKey: composerSendBehaviorKey),
            let parsed = AssistantComposerSendBehavior(rawValue: rawSendBehavior)
         {
@@ -410,14 +418,18 @@ public final class AssistantManager {
     private func makeSessionInstance(
         conversationID: UUID,
         messages: [AssistantChatMessage],
-        isLoadingMessages: Bool = false
+        isLoadingMessages: Bool = false,
+        branchTree: AssistantConversationBranchTree = AssistantConversationBranchTree(),
+        pendingCheckpoint: AssistantStreamingCheckpoint? = nil
     ) -> AssistantSession {
         let created = AssistantSession(
             conversationID: conversationID,
             messages: messages,
             manager: self,
             remoteClient: remoteClient,
-            isLoadingMessages: isLoadingMessages
+            isLoadingMessages: isLoadingMessages,
+            branchTree: branchTree,
+            pendingCheckpoint: pendingCheckpoint
         )
         created.approvalGate.onResolveDecision = { [weak self] request, decision in
             self?.onApprovalResolved?(request, decision)
@@ -433,12 +445,14 @@ public final class AssistantManager {
         let expectsMessages = (conversation(id: id)?.messageCount ?? 0) > 0
         let created = makeSessionInstance(conversationID: id, messages: [], isLoadingMessages: expectsMessages)
         cacheSession(created, for: id)
-        guard expectsMessages else { return }
         let store = diskStore
         Task { @MainActor [weak self, weak created] in
-            let msgs = await store.loadMessagesAsync(for: id)
+            async let msgsTask = expectsMessages ? store.loadMessagesAsync(for: id) : []
+            async let treeTask = store.loadBranchTreeAsync(for: id)
+            async let cpTask = store.loadStreamingCheckpointAsync(for: id)
+            let (msgs, tree, checkpoint) = await (msgsTask, treeTask, cpTask)
             guard let self, let created, self.sessions[id] === created else { return }
-            created.hydrateMessagesFromDisk(msgs)
+            created.hydrateMessagesFromDisk(msgs, branchTree: tree, pendingCheckpoint: checkpoint)
         }
     }
 
@@ -469,7 +483,14 @@ public final class AssistantManager {
             return cached
         }
         let msgs = diskStore.loadMessages(for: id)
-        let created = makeSessionInstance(conversationID: id, messages: msgs)
+        let tree = diskStore.loadBranchTree(for: id) ?? AssistantConversationBranchTree()
+        let checkpoint = diskStore.loadStreamingCheckpoint(for: id)
+        let created = makeSessionInstance(
+            conversationID: id,
+            messages: msgs,
+            branchTree: tree,
+            pendingCheckpoint: checkpoint
+        )
         cacheSession(created, for: id)
         return created
     }
@@ -1088,6 +1109,8 @@ public final class AssistantManager {
                 promptTimestamp: msg.promptTimestamp,
                 modelLabel: msg.modelLabel,
                 tokenUsage: msg.tokenUsage,
+                stopReason: msg.stopReason,
+                cacheResetReason: msg.cacheResetReason,
                 previousVersions: msg.previousVersions
             )
         }
@@ -1250,8 +1273,80 @@ public final class AssistantManager {
         }.value
     }
 
-    public func searchConversationIDs(query: String) async -> Set<UUID> {
-        await diskStore.matchingConversationIDs(query: query, in: conversations)
+    public func searchConversationIDs(query: String, includeReasoning: Bool? = nil) async -> Set<UUID> {
+        await diskStore.matchingConversationIDs(
+            query: query,
+            in: conversations,
+            includeReasoning: includeReasoning ?? searchIncludesReasoning
+        )
+    }
+
+    // MARK: - Portable Conversation Archives (.assistantconv)
+
+    /// Exports a conversation (including its full downstream branch tree) as a portable archive.
+    public func exportArchive(for id: UUID) -> AssistantConversationArchive? {
+        guard let conv = conversation(id: id) else { return nil }
+        let sess = session(for: id)
+        var tree = sess.branchTree
+        tree.recordActivePath(sess.messages)
+        return AssistantConversationArchive(
+            conversation: conv,
+            activeMessages: sess.messages,
+            branchTree: tree
+        )
+    }
+
+    /// Imports a `.assistantconv` archive. If a conversation with the same ID already exists,
+    /// both branch trees are merged non-destructively so neither side's messages are lost.
+    @discardableResult
+    public func importArchive(_ archive: AssistantConversationArchive) -> AssistantConversation {
+        let incomingID = archive.conversation.id
+        if conversation(id: incomingID) != nil {
+            let existingSession = session(for: incomingID)
+            var mergedTree = existingSession.branchTree
+            mergedTree.recordActivePath(existingSession.messages)
+            var incomingTree = archive.branchTree
+            if incomingTree.isEmpty {
+                incomingTree.recordActivePath(archive.activeMessages)
+            }
+            mergedTree.merge(with: incomingTree)
+            let mergedActive = existingSession.messages.isEmpty ? mergedTree.activePath() : existingSession.messages
+            existingSession.branchTree = mergedTree
+            if existingSession.messages.isEmpty && !mergedActive.isEmpty {
+                existingSession.messages = mergedActive
+            }
+            diskStore.saveBranchTree(mergedTree, for: incomingID)
+            diskStore.saveMessages(existingSession.messages, for: incomingID)
+            updateMetadata(incomingID, touchUpdatedAt: true) { conv in
+                conv.messageCount = existingSession.messages.count
+                conv.lastMessagePreview = Self.previewText(from: existingSession.messages)
+            }
+            activeConversationID = incomingID
+            return conversation(id: incomingID) ?? archive.conversation
+        }
+
+        let importedConv = archive.conversation
+        var tree = archive.branchTree
+        if tree.isEmpty && !archive.activeMessages.isEmpty {
+            tree.recordActivePath(archive.activeMessages)
+        }
+        insertUnpinnedConversation(importedConv)
+        diskStore.saveMessages(archive.activeMessages, for: importedConv.id)
+        if tree.hasBranches {
+            diskStore.saveBranchTree(tree, for: importedConv.id)
+        }
+        diskStore.saveIndex(conversations)
+        cacheSession(
+            makeSessionInstance(
+                conversationID: importedConv.id,
+                messages: archive.activeMessages,
+                branchTree: tree
+            ),
+            for: importedConv.id
+        )
+        flushDraft(for: activeConversationID)
+        activeConversationID = importedConv.id
+        return importedConv
     }
 
     // MARK: - Internal & Host Metadata Callbacks
@@ -1262,6 +1357,18 @@ public final class AssistantManager {
             conv.messageCount = messages.count
             conv.lastMessagePreview = Self.previewText(from: messages)
         }
+    }
+
+    func persistBranchTree(_ tree: AssistantConversationBranchTree, for id: UUID) {
+        diskStore.saveBranchTree(tree, for: id)
+    }
+
+    func saveStreamingCheckpoint(_ checkpoint: AssistantStreamingCheckpoint) {
+        diskStore.saveStreamingCheckpoint(checkpoint)
+    }
+
+    func clearStreamingCheckpoint(for id: UUID) {
+        diskStore.clearStreamingCheckpoint(for: id)
     }
 
     func markExecuting(_ id: UUID, running: Bool) {

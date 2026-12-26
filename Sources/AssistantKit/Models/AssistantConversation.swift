@@ -29,6 +29,96 @@ public nonisolated enum AssistantInteractionMode: String, Codable, CaseIterable,
     }
 }
 
+// MARK: - Prompt Caching Stabilization & Reset Diagnostics
+
+/// Memoized context-trim cut point keyed by `(modelKey, tokenBudget)` so
+/// multi-turn prefixes remain byte-stable across requests until the budget overflows again.
+public nonisolated struct AssistantPromptTrimAnchor: Codable, Equatable, Hashable, Sendable {
+    public let modelKey: String
+    public let tokenBudget: Int
+    public let firstKeptMessageID: UUID
+    public let evictedPrefixHash: UInt64
+    public let digestText: String
+
+    public init(
+        modelKey: String,
+        tokenBudget: Int,
+        firstKeptMessageID: UUID,
+        evictedPrefixHash: UInt64,
+        digestText: String
+    ) {
+        self.modelKey = modelKey
+        self.tokenBudget = tokenBudget
+        self.firstKeptMessageID = firstKeptMessageID
+        self.evictedPrefixHash = evictedPrefixHash
+        self.digestText = digestText
+    }
+}
+
+/// Snapshot of the last remote cloud request shape used to detect and explain
+/// why a provider prompt cache was invalidated on the next cloud turn.
+public nonisolated struct AssistantPromptCacheFingerprint: Codable, Equatable, Hashable, Sendable {
+    public enum ResetReason: String, Codable, CaseIterable, Hashable, Sendable {
+        case modelChanged
+        case systemPromptChanged
+        case toolsChanged
+        case contextTrimmed
+        case earlierMessagesChanged
+        case requestSettingsChanged
+
+        public var localizedNoticeText: String {
+            switch self {
+            case .modelChanged:
+                return String(localized: "Prompt cache reset: model changed.", bundle: .module)
+            case .systemPromptChanged:
+                return String(localized: "Prompt cache reset: system prompt changed.", bundle: .module)
+            case .toolsChanged:
+                return String(localized: "Prompt cache reset: available tools changed.", bundle: .module)
+            case .contextTrimmed:
+                return String(localized: "Prompt cache reset: earlier turns trimmed to fit context.", bundle: .module)
+            case .earlierMessagesChanged:
+                return String(localized: "Prompt cache reset: earlier messages changed.", bundle: .module)
+            case .requestSettingsChanged:
+                return String(localized: "Prompt cache reset: request settings changed.", bundle: .module)
+            }
+        }
+    }
+
+    public let model: String
+    public let systemPromptHash: UInt64
+    public let toolsHash: UInt64
+    public let trimAnchorHash: UInt64?
+    public let historyPrefixHash: UInt64
+    public let settingsHash: UInt64
+
+    public init(
+        model: String,
+        systemPromptHash: UInt64,
+        toolsHash: UInt64,
+        trimAnchorHash: UInt64?,
+        historyPrefixHash: UInt64,
+        settingsHash: UInt64
+    ) {
+        self.model = model
+        self.systemPromptHash = systemPromptHash
+        self.toolsHash = toolsHash
+        self.trimAnchorHash = trimAnchorHash
+        self.historyPrefixHash = historyPrefixHash
+        self.settingsHash = settingsHash
+    }
+
+    /// Returns the single highest-priority reason the prompt cache cannot be reused, or `nil` when stable.
+    public func resetReason(comparedTo previous: AssistantPromptCacheFingerprint) -> ResetReason? {
+        if model != previous.model { return .modelChanged }
+        if systemPromptHash != previous.systemPromptHash { return .systemPromptChanged }
+        if toolsHash != previous.toolsHash { return .toolsChanged }
+        if trimAnchorHash != previous.trimAnchorHash { return .contextTrimmed }
+        if historyPrefixHash != previous.historyPrefixHash { return .earlierMessagesChanged }
+        if settingsHash != previous.settingsHash { return .requestSettingsChanged }
+        return nil
+    }
+}
+
 // MARK: - Conversation Metadata
 
 public nonisolated struct AssistantConversation: Identifiable, Codable, Equatable, Hashable, Sendable {
@@ -63,6 +153,10 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
     public var frozenSystemPrompt: String?
     /// Mode under which `frozenSystemPrompt` was captured.
     public var frozenSystemPromptMode: AssistantInteractionMode?
+    /// Memoized 70% context-trim cut points keyed by `(modelKey, tokenBudget)`.
+    public var promptTrimAnchors: [AssistantPromptTrimAnchor]?
+    /// Fingerprint of the most recent remote cloud request in this conversation.
+    public var lastCloudPromptFingerprint: AssistantPromptCacheFingerprint?
     /// Extensible host-defined metadata (e.g., workspace/project/server scope).
     public var customMetadata: [String: AssistantJSONValue]
 
@@ -99,6 +193,8 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         templateInheritDefaultPrompt: Bool? = nil,
         frozenSystemPrompt: String? = nil,
         frozenSystemPromptMode: AssistantInteractionMode? = nil,
+        promptTrimAnchors: [AssistantPromptTrimAnchor]? = nil,
+        lastCloudPromptFingerprint: AssistantPromptCacheFingerprint? = nil,
         customMetadata: [String: AssistantJSONValue] = [:]
     ) {
         self.id = id
@@ -125,6 +221,8 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         self.templateInheritDefaultPrompt = templateInheritDefaultPrompt
         self.frozenSystemPrompt = frozenSystemPrompt
         self.frozenSystemPromptMode = frozenSystemPromptMode
+        self.promptTrimAnchors = promptTrimAnchors
+        self.lastCloudPromptFingerprint = lastCloudPromptFingerprint
         self.customMetadata = customMetadata
     }
 
@@ -136,6 +234,7 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         case interactionMode, toolsEnabled
         case templateID, templateSystemPrompt, templateInheritDefaultPrompt
         case frozenSystemPrompt, frozenSystemPromptMode
+        case promptTrimAnchors, lastCloudPromptFingerprint
         case customMetadata
         // Legacy key decoded into `customMetadata["targetScope"]` if present.
         case targetScope
@@ -167,6 +266,8 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         templateInheritDefaultPrompt = try c.decodeIfPresent(Bool.self, forKey: .templateInheritDefaultPrompt)
         frozenSystemPrompt = try c.decodeIfPresent(String.self, forKey: .frozenSystemPrompt)
         frozenSystemPromptMode = try c.decodeIfPresent(AssistantInteractionMode.self, forKey: .frozenSystemPromptMode)
+        promptTrimAnchors = try c.decodeIfPresent([AssistantPromptTrimAnchor].self, forKey: .promptTrimAnchors)
+        lastCloudPromptFingerprint = try c.decodeIfPresent(AssistantPromptCacheFingerprint.self, forKey: .lastCloudPromptFingerprint)
         var meta = try c.decodeIfPresent([String: AssistantJSONValue].self, forKey: .customMetadata) ?? [:]
         if meta["targetScope"] == nil, let legacyScope = try c.decodeIfPresent(AssistantJSONValue.self, forKey: .targetScope) {
             meta["targetScope"] = legacyScope
@@ -200,6 +301,10 @@ public nonisolated struct AssistantConversation: Identifiable, Codable, Equatabl
         try c.encodeIfPresent(templateInheritDefaultPrompt, forKey: .templateInheritDefaultPrompt)
         try c.encodeIfPresent(frozenSystemPrompt, forKey: .frozenSystemPrompt)
         try c.encodeIfPresent(frozenSystemPromptMode, forKey: .frozenSystemPromptMode)
+        if let anchors = promptTrimAnchors, !anchors.isEmpty {
+            try c.encode(anchors, forKey: .promptTrimAnchors)
+        }
+        try c.encodeIfPresent(lastCloudPromptFingerprint, forKey: .lastCloudPromptFingerprint)
         if !customMetadata.isEmpty {
             try c.encode(customMetadata, forKey: .customMetadata)
         }

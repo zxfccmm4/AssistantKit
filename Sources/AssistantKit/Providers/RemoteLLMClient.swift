@@ -17,6 +17,7 @@ public nonisolated enum RemoteLLMError: LocalizedError, Sendable {
     case invalidURL(String)
     case missingAPIKey(String)
     case missingModel
+    case endpointOriginMismatch(providerName: String, boundOrigin: String, currentOrigin: String)
     case invalidResponse
     case httpError(statusCode: Int, message: String)
     case decodingError(String)
@@ -24,11 +25,16 @@ public nonisolated enum RemoteLLMError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .invalidURL(url):
-            return String(localized: "Invalid provider URL: \(url)", bundle: .module)
+            return String(localized: "Invalid provider URL: \(AssistantEndpointSecurity.redactURL(url))", bundle: .module)
         case let .missingAPIKey(providerName):
             return String(localized: "Missing API key for \(providerName). Configure it in AI Providers.", bundle: .module)
         case .missingModel:
             return String(localized: "No model selected. Choose or enter a model in AI Providers.", bundle: .module)
+        case let .endpointOriginMismatch(providerName, boundOrigin, currentOrigin):
+            return String(
+                localized: "Blocked sending saved API key for \(providerName): endpoint changed from \(boundOrigin) to \(currentOrigin). Re-confirm the key in AI Providers.",
+                bundle: .module
+            )
         case .invalidResponse:
             return String(localized: "The AI provider returned an unreadable response.", bundle: .module)
         case let .httpError(code, message):
@@ -87,6 +93,7 @@ public nonisolated struct LLMResponseTurn: Sendable {
     public let thinkingSignature: String?
     public let usage: LLMTokenUsage?
     public let generatedImages: [LLMImageAttachment]
+    public let stopReason: LLMStopReason?
 
     public init(
         text: String,
@@ -94,7 +101,8 @@ public nonisolated struct LLMResponseTurn: Sendable {
         toolCalls: [LLMToolCall],
         thinkingSignature: String? = nil,
         usage: LLMTokenUsage? = nil,
-        generatedImages: [LLMImageAttachment] = []
+        generatedImages: [LLMImageAttachment] = [],
+        stopReason: LLMStopReason? = nil
     ) {
         self.text = text
         self.reasoning = reasoning
@@ -102,6 +110,7 @@ public nonisolated struct LLMResponseTurn: Sendable {
         self.thinkingSignature = thinkingSignature
         self.usage = usage
         self.generatedImages = generatedImages
+        self.stopReason = stopReason
     }
 }
 
@@ -816,6 +825,7 @@ public nonisolated struct RemoteLLMClient: Sendable {
         var fullText = ""
         var fullReasoning = ""
         var usage: LLMTokenUsage?
+        var stopReason: LLMStopReason?
         var generatedImages: [LLMImageAttachment] = []
         var reasoningSplitter = InlineReasoningStreamSplitter()
         var toolAggregator = StreamingToolCallAggregator()
@@ -845,9 +855,16 @@ public nonisolated struct RemoteLLMClient: Sendable {
             }
 
             guard let choices = json["choices"] as? [[String: Any]],
-                  let first = choices.first,
-                  let delta = first["delta"] as? [String: Any]
+                  let first = choices.first
             else {
+                continue
+            }
+            if let reason = first["finish_reason"] as? String,
+               let parsedReason = LLMStopReason(wireValue: reason)
+            {
+                stopReason = parsedReason
+            }
+            guard let delta = first["delta"] as? [String: Any] else {
                 continue
             }
 
@@ -900,7 +917,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             reasoning: fullReasoning,
             toolCalls: orderedCalls,
             usage: usage,
-            generatedImages: generatedImages
+            generatedImages: generatedImages,
+            stopReason: stopReason
         )
     }
 
@@ -953,6 +971,7 @@ public nonisolated struct RemoteLLMClient: Sendable {
         var fullText = ""
         var fullReasoning = ""
         var usage: LLMTokenUsage?
+        var stopReason: LLMStopReason?
         var generatedImages: [LLMImageAttachment] = []
         var emittedImageItemIDs: Set<String> = []
         var streamedDedupKeys: Set<String> = []
@@ -1065,17 +1084,27 @@ public nonisolated struct RemoteLLMClient: Sendable {
                     }
                 }
 
-            case "response.completed":
-                if let respObj = json["response"] as? [String: Any],
-                   let usageDict = respObj["usage"] as? [String: Any]
-                {
-                    let inputTok = (usageDict["input_tokens"] as? Int) ?? 0
-                    let outputTok = (usageDict["output_tokens"] as? Int) ?? 0
-                    let details = usageDict["input_tokens_details"] as? [String: Any]
-                    let cached = (details?["cached_tokens"] as? Int) ?? 0
-                    if inputTok > 0 || outputTok > 0 {
-                        usage = LLMTokenUsage(promptTokens: inputTok, completionTokens: outputTok, cachedTokens: cached)
+            case "response.completed", "response.incomplete":
+                if let respObj = json["response"] as? [String: Any] {
+                    if let usageDict = respObj["usage"] as? [String: Any] {
+                        let inputTok = (usageDict["input_tokens"] as? Int) ?? 0
+                        let outputTok = (usageDict["output_tokens"] as? Int) ?? 0
+                        let details = usageDict["input_tokens_details"] as? [String: Any]
+                        let cached = (details?["cached_tokens"] as? Int) ?? 0
+                        if inputTok > 0 || outputTok > 0 {
+                            usage = LLMTokenUsage(promptTokens: inputTok, completionTokens: outputTok, cachedTokens: cached)
+                        }
                     }
+                    let status = (respObj["status"] as? String)?.lowercased()
+                    if eventType == "response.incomplete" || status == "incomplete" {
+                        let incompleteDetails = respObj["incomplete_details"] as? [String: Any]
+                        let reason = (incompleteDetails?["reason"] as? String) ?? "max_output_tokens"
+                        stopReason = LLMStopReason(wireValue: reason) ?? .lengthLimit
+                    } else if let status, let parsed = LLMStopReason(wireValue: status) {
+                        stopReason = parsed
+                    }
+                } else if eventType == "response.incomplete" {
+                    stopReason = .lengthLimit
                 }
 
             default:
@@ -1089,7 +1118,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             reasoning: fullReasoning,
             toolCalls: orderedCalls,
             usage: usage,
-            generatedImages: generatedImages
+            generatedImages: generatedImages,
+            stopReason: stopReason
         )
     }
 
@@ -1146,6 +1176,7 @@ public nonisolated struct RemoteLLMClient: Sendable {
         var inputTokens = 0
         var outputTokens = 0
         var cachedTokens = 0
+        var stopReason: LLMStopReason?
         var toolSlots: [Int: (id: String, name: String, args: String)] = [:]
 
         for try await line in bytes.lines {
@@ -1166,6 +1197,12 @@ public nonisolated struct RemoteLLMClient: Sendable {
                     cachedTokens = (u["cache_read_input_tokens"] as? Int) ?? cachedTokens
                 }
             case "message_delta":
+                if let delta = json["delta"] as? [String: Any],
+                   let reason = delta["stop_reason"] as? String,
+                   let parsed = LLMStopReason(wireValue: reason)
+                {
+                    stopReason = parsed
+                }
                 if let u = json["usage"] as? [String: Any] {
                     outputTokens = (u["output_tokens"] as? Int) ?? outputTokens
                 }
@@ -1226,7 +1263,8 @@ public nonisolated struct RemoteLLMClient: Sendable {
             reasoning: fullReasoning,
             toolCalls: orderedCalls,
             thinkingSignature: thinkingSignature.isEmpty ? nil : thinkingSignature,
-            usage: usage
+            usage: usage,
+            stopReason: stopReason
         )
     }
 

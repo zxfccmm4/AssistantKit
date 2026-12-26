@@ -71,6 +71,22 @@ public nonisolated struct AssistantToolContext: Sendable {
     }
 }
 
+// MARK: - Tool-Generated File Output
+
+public nonisolated struct AssistantToolFile: Equatable, Sendable {
+    public let name: String
+    public let data: Data
+    public let mimeType: String?
+    public let subtitle: String?
+
+    public init(name: String, data: Data, mimeType: String? = nil, subtitle: String? = nil) {
+        self.name = name
+        self.data = data
+        self.mimeType = mimeType
+        self.subtitle = subtitle
+    }
+}
+
 // MARK: - Tool Output (64KB Safety Cap)
 
 public nonisolated struct AssistantToolOutput: Equatable, Sendable {
@@ -81,6 +97,8 @@ public nonisolated struct AssistantToolOutput: Equatable, Sendable {
     public var images: [LLMImageAttachment]
     /// Optional multimodal audio clips returned by a tool.
     public var audio: [LLMAudioAttachment]
+    /// Optional conversation-owned files created by a tool (displayed below the answer, never replayed to models).
+    public var files: [AssistantToolFile]
     /// Optional source URLs returned by a search/retrieval tool for citation linking (`[^1]`).
     public var references: [String]
 
@@ -93,6 +111,7 @@ public nonisolated struct AssistantToolOutput: Equatable, Sendable {
         targets: [String] = [],
         images: [LLMImageAttachment] = [],
         audio: [LLMAudioAttachment] = [],
+        files: [AssistantToolFile] = [],
         references: [String] = []
     ) {
         self.text = text
@@ -100,6 +119,7 @@ public nonisolated struct AssistantToolOutput: Equatable, Sendable {
         self.targets = targets
         self.images = images
         self.audio = audio
+        self.files = files
         self.references = references
     }
 
