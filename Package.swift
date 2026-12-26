@@ -20,7 +20,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/Lakr233/MarkdownView.git", from: "4.9.1"),
+        .package(url: "https://github.com/Lakr233/MarkdownView.git", from: "4.9.4"),
     ],
     targets: [
         .target(
