@@ -2,6 +2,15 @@
 
 All notable changes to AssistantKit are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com) and follows [Semantic Versioning](https://semver.org).
 
+## 0.5.0 - 2026-12-30
+
+### Features
+- **iOS 26 Liquid Glass UI & composer legibility upgrades**: Add shared `AssistantGlassContainer`, `.assistantGlassButton()`, `.assistantGlassCapsule(...)`, `.assistantGlassCircle(...)`, and `.assistantGlassRoundedRect(...)` modifiers with clean fallbacks for iOS 17–25 and macOS. Upgrade `QuickSettingBarView` (`+`, `Tools`, skills, context, voice, dismiss keyboard, and send/stop controls wrapped in `GlassEffectContainer`), `AssistantIOSView` (`ellipsis` toolbar icon, pinned skills strip, welcome `Browse Skills` / `History` capsules), `AssistantIOSBottomAccessory` (floating send/stop buttons on iOS 26.1+), and `AssistantIOSCopilotSheet` (transparent context header bar with hairline divider, Liquid Glass toggle pills, and interactive suggestion cards). Raise placeholder contrast in `IOSComposerTextView` and toolbar icon/label contrast in `QuickSettingBarView` for translucent Liquid Glass sheets.
+- **Bounded multi-line command & detail containers (`AssistantBoundedScrollView`)**: Add `public struct AssistantBoundedScrollView<Content: View>` (sizes naturally up to `maxHeight`, then scrolls vertically without ellipsis truncation) and adopt it in `ToolApprovalCardView`, `AssistantIOSLiveOperationStrip`, and `AssistantMacWorkspace`'s live operation banner (with top alignment, text selection, and hover tooltip).
+- **Native AppKit / UIKit provider icon views**: Add `public final class AIProviderBadgeNSView` (macOS) and `public final class AIProviderInlineIconUIView` (iOS) in `AIProviderIconView.swift` for zero-SwiftUI-hosting-overhead provider badges and inline icons with cached constraints and appearance updates.
+- **Optional conversation isolation in `AssistantIOSCopilotSheet`**: Add `conversationID: UUID? = nil` so host apps (e.g., multi-terminal or multi-tab views) can isolate Copilot threads and create new or template-based conversations with `select: false` without mutating `assistant.activeConversationID`.
+- **Tests**: Add `testBoundedScrollViewClampsLongMultiLineCommandsAndFitsShortOnes` and `testToolApprovalCardStaysBoundedForLongMultiLineCommands` in `AssistantKitTests` (62 tests total: 61 macOS unit tests + 1 iOS Simulator focus test).
+
 ## 0.4.0 - 2026-12-26
 
 ### Features
