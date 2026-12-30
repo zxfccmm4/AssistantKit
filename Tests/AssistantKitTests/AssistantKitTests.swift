@@ -330,6 +330,75 @@ final class AssistantKitTests: XCTestCase {
         XCTAssertNotNil(AssistantDustMetalPipelines.shared)
     }
 
+    #if os(macOS)
+    func testBoundedScrollViewClampsLongMultiLineCommandsAndFitsShortOnes() {
+        let shortCommand = "$ uptime"
+        let longCommand = "$ cat > ~/probe.sh <<'EOF'\n" + (1 ... 120).map { "echo line \($0)" }.joined(separator: "\n") + "\nEOF"
+
+        func measuredHeight(for text: String, maxHeight: CGFloat, width: CGFloat = 520) -> CGFloat {
+            let view = AssistantBoundedScrollView(maxHeight: maxHeight) {
+                Text(text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: width)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 1200)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let shortHeight = measuredHeight(for: shortCommand, maxHeight: 68)
+        let longHeight = measuredHeight(for: longCommand, maxHeight: 68)
+
+        XCTAssertGreaterThan(shortHeight, 8)
+        XCTAssertLessThan(shortHeight, 36, "Short command should fit tightly without expanding to maxHeight")
+        XCTAssertLessThanOrEqual(longHeight, 68.5, "Long multi-line command must stay clamped within maxHeight")
+    }
+
+    func testToolApprovalCardStaysBoundedForLongMultiLineCommands() {
+        let shortReq = AssistantApprovalRequest(
+            conversationID: UUID(),
+            client: "AssistantKit",
+            toolName: "run_command",
+            title: "Run on 1 host",
+            source: "Built-in",
+            reason: "Restart nginx",
+            detail: "systemctl restart nginx",
+            targets: ["app-01.example.com"],
+            risk: AssistantRiskAssessment(level: .modify, reasons: [])
+        )
+        let longScript = "cat > ~/probe.sh <<'PROBE_EOF'\n"
+            + (1 ... 120).map { "echo \"probe step \($0)\"" }.joined(separator: "\n")
+            + "\nPROBE_EOF"
+        let longReq = AssistantApprovalRequest(
+            conversationID: UUID(),
+            client: "AssistantKit",
+            toolName: "run_command",
+            title: "Run on 1 host",
+            source: "Built-in",
+            reason: "Create hardware probe script to detect chassis controller interfaces",
+            detail: longScript,
+            targets: ["app-01.example.com"],
+            risk: AssistantRiskAssessment(level: .destructive, reasons: ["Writes directly to system configuration or device"])
+        )
+
+        func measuredCardHeight(for req: AssistantApprovalRequest, width: CGFloat = 560) -> CGFloat {
+            let host = NSHostingView(rootView: ToolApprovalCardView(request: req, compact: false) { _ in }.frame(width: width))
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 1200)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let shortCardHeight = measuredCardHeight(for: shortReq)
+        let longCardHeight = measuredCardHeight(for: longReq)
+
+        XCTAssertLessThan(shortCardHeight, 260, "Short approval card should not inflate to full scrollable maxHeight")
+        XCTAssertLessThanOrEqual(longCardHeight, 440, "Long multi-line approval card must fit comfortably inside a 500pt window")
+    }
+    #endif
+
     func testPrivateCloudComputeEntitlementParsingAndMacProfilePath() throws {
         let grantedProfile = Data("""
         CMS-PREFIX<?xml version="1.0" encoding="UTF-8"?>

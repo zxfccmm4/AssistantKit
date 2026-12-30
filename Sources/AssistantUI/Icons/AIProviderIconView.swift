@@ -8,6 +8,11 @@
 
 import AssistantKit
 import SwiftUI
+#if canImport(AppKit) && !targetEnvironment(macCatalyst)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - Icon Source Resolution
 
@@ -604,3 +609,216 @@ public struct AIProviderIconPickerSheet: View {
         }
     }
 }
+
+// MARK: - Native AppKit / UIKit Icon Views (Zero SwiftUI Hosting Overhead)
+
+#if canImport(AppKit) && !targetEnvironment(macCatalyst)
+private extension AIProviderIconTint {
+    var nsColor: NSColor {
+        switch self {
+        case .accent: .controlAccentColor
+        case .green: .systemGreen
+        case .orange: .systemOrange
+        case .blue: .systemBlue
+        case .indigo: .systemIndigo
+        case .purple: .systemPurple
+        case .teal: .systemTeal
+        case .cyan: .systemCyan
+        case .pink: .systemPink
+        case .neutral: .labelColor
+        }
+    }
+}
+
+@MainActor
+public final class AIProviderBadgeNSView: NSView {
+    private let gradientLayer = CAGradientLayer()
+    private let imageView = NSImageView()
+    private var imageWidthConstraint: NSLayoutConstraint?
+    private var imageHeightConstraint: NSLayoutConstraint?
+    private var currentSource: AIProviderIconSource = .appleIntelligence
+    private var currentSize: CGFloat = 30
+    private var currentDimmed = false
+
+    public init(source: AIProviderIconSource = .appleIntelligence, size: CGFloat = 30, isDimmed: Bool = false) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+
+        gradientLayer.colors = [
+            NSColor.systemPink.cgColor,
+            NSColor.systemPurple.cgColor,
+            NSColor.systemBlue.cgColor,
+        ]
+        gradientLayer.startPoint = CGPoint(x: 0, y: 1)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+        layer?.addSublayer(gradientLayer)
+
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imageView)
+        let glyphSize = max(12, round(size * 0.54))
+        let wc = imageView.widthAnchor.constraint(equalToConstant: glyphSize)
+        let hc = imageView.heightAnchor.constraint(equalToConstant: glyphSize)
+        imageWidthConstraint = wc
+        imageHeightConstraint = hc
+        NSLayoutConstraint.activate([
+            wc,
+            hc,
+            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        configure(source: source, size: size, isDimmed: isDimmed)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override public var intrinsicContentSize: NSSize {
+        NSSize(width: currentSize, height: currentSize)
+    }
+
+    override public func layout() {
+        super.layout()
+        gradientLayer.frame = bounds
+        layer?.cornerRadius = round(min(bounds.width, bounds.height) * 0.28)
+    }
+
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        render()
+    }
+
+    public func configure(source: AIProviderIconSource, size: CGFloat, isDimmed: Bool = false) {
+        currentSource = source
+        currentSize = size
+        currentDimmed = isDimmed
+        invalidateIntrinsicContentSize()
+        render()
+    }
+
+    private func render() {
+        alphaValue = currentDimmed ? 0.45 : 1
+        let glyphSize = max(12, round(currentSize * 0.54))
+        imageWidthConstraint?.constant = glyphSize
+        imageHeightConstraint?.constant = glyphSize
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            switch currentSource {
+            case .appleIntelligence:
+                gradientLayer.isHidden = false
+                layer?.backgroundColor = NSColor.clear.cgColor
+                let cfg = NSImage.SymbolConfiguration(pointSize: glyphSize, weight: .semibold)
+                let img = NSImage(systemSymbolName: AssistantSystemSymbols.appleIntelligence, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(cfg)
+                img?.isTemplate = true
+                imageView.contentTintColor = .white
+                imageView.image = img
+            case let .brandAsset(name, tint):
+                gradientLayer.isHidden = true
+                layer?.backgroundColor = tint.nsColor.withAlphaComponent(0.14).cgColor
+                let img = Bundle.module.image(forResource: NSImage.Name(name))
+                if currentSource.isMonochromeTemplate {
+                    img?.isTemplate = true
+                    imageView.contentTintColor = tint.nsColor
+                } else {
+                    img?.isTemplate = false
+                    imageView.contentTintColor = nil
+                }
+                imageView.image = img
+            case let .symbol(symbolName, tint):
+                gradientLayer.isHidden = true
+                layer?.backgroundColor = tint.nsColor.withAlphaComponent(0.14).cgColor
+                let cfg = NSImage.SymbolConfiguration(pointSize: glyphSize * 0.88, weight: .semibold)
+                let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(cfg)
+                img?.isTemplate = true
+                imageView.contentTintColor = tint.nsColor
+                imageView.image = img
+            }
+        }
+        needsLayout = true
+    }
+}
+#elseif canImport(UIKit)
+private extension AIProviderIconTint {
+    var uiColor: UIColor {
+        switch self {
+        case .accent: .tintColor
+        case .green: .systemGreen
+        case .orange: .systemOrange
+        case .blue: .systemBlue
+        case .indigo: .systemIndigo
+        case .purple: .systemPurple
+        case .teal: .systemTeal
+        case .cyan: .systemCyan
+        case .pink: .systemPink
+        case .neutral: .label
+        }
+    }
+}
+
+@MainActor
+public final class AIProviderInlineIconUIView: UIView {
+    private let imageView = UIImageView()
+    private var currentSource: AIProviderIconSource = .appleIntelligence
+    private var currentSize: CGFloat = 18
+    private var widthConstraint: NSLayoutConstraint?
+    private var heightConstraint: NSLayoutConstraint?
+
+    public init(source: AIProviderIconSource = .appleIntelligence, size: CGFloat = 18) {
+        super.init(frame: CGRect(x: 0, y: 0, width: size, height: size))
+        isUserInteractionEnabled = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imageView)
+        let wc = widthAnchor.constraint(equalToConstant: size)
+        let hc = heightAnchor.constraint(equalToConstant: size)
+        widthConstraint = wc
+        heightConstraint = hc
+        NSLayoutConstraint.activate([
+            wc,
+            hc,
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        configure(source: source, size: size)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override public var intrinsicContentSize: CGSize {
+        CGSize(width: currentSize, height: currentSize)
+    }
+
+    public func configure(source: AIProviderIconSource, size: CGFloat) {
+        currentSource = source
+        currentSize = size
+        widthConstraint?.constant = size
+        heightConstraint?.constant = size
+        invalidateIntrinsicContentSize()
+        switch source {
+        case .appleIntelligence:
+            let cfg = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            imageView.image = UIImage(systemName: AssistantSystemSymbols.appleIntelligence, withConfiguration: cfg)
+            imageView.tintColor = .systemPurple
+        case let .brandAsset(name, tint):
+            let base = UIImage(named: name, in: .module, compatibleWith: traitCollection)
+            if source.isMonochromeTemplate {
+                imageView.image = base?.withRenderingMode(.alwaysTemplate)
+                imageView.tintColor = tint.uiColor
+            } else {
+                imageView.image = base?.withRenderingMode(.alwaysOriginal)
+                imageView.tintColor = nil
+            }
+        case let .symbol(symbolName, tint):
+            let cfg = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            imageView.image = UIImage(systemName: symbolName, withConfiguration: cfg)
+            imageView.tintColor = tint.uiColor
+        }
+    }
+}
+#endif
