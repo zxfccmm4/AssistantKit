@@ -109,7 +109,9 @@ internal final class IOSComposerUITextView: UITextView {
         adjustsFontForContentSizeCategory = true
         keyboardDismissMode = .interactive
 
-        placeholderLabel.textColor = .placeholderText
+        // Higher-contrast placeholder so it stays legible over translucent
+        // iOS 26 Liquid Glass sheets and composers.
+        placeholderLabel.textColor = UIColor.label.withAlphaComponent(0.62)
         placeholderLabel.numberOfLines = 1
         placeholderLabel.lineBreakMode = .byTruncatingTail
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false

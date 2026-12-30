@@ -377,7 +377,10 @@ public struct AssistantIOSView<
                     } label: {
                         Label(
                             String(localized: "Conversation Actions", bundle: .module),
-                            systemImage: "ellipsis.circle"
+                            systemImage: {
+                                if #available(iOS 26.0, *) { return "ellipsis" }
+                                return "ellipsis.circle"
+                            }()
                         )
                     }
                     .accessibilityLabel(String(localized: "Conversation Actions", bundle: .module))
@@ -766,41 +769,47 @@ public struct AssistantIOSView<
                     }
                 }
 
-                HStack(spacing: 10) {
-                    if !enabledSkills.isEmpty {
-                        Button {
-                            showSkillsSheet = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "wand.and.stars")
-                                    .font(.caption.weight(.semibold))
-                                Text(String(localized: "Browse \(enabledSkills.count) Skills", bundle: .module))
-                                    .font(.caption.weight(.semibold))
+                AssistantGlassContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        if !enabledSkills.isEmpty {
+                            Button {
+                                showSkillsSheet = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.caption.weight(.semibold))
+                                    Text(String(localized: "Browse \(enabledSkills.count) Skills", bundle: .module))
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .assistantGlassCapsule(
+                                    fallback: Color(uiColor: .secondarySystemGroupedBackground)
+                                )
                             }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                    }
 
-                    if assistant.conversations.count > 1 {
-                        Button {
-                            showHistorySheet = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .font(.caption.weight(.semibold))
-                                Text(String(localized: "History (\(assistant.conversations.count))", bundle: .module))
-                                    .font(.caption.weight(.semibold))
+                        if assistant.conversations.count > 1 {
+                            Button {
+                                showHistorySheet = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.caption.weight(.semibold))
+                                    Text(String(localized: "History (\(assistant.conversations.count))", bundle: .module))
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .assistantGlassCapsule(
+                                    fallback: Color(uiColor: .secondarySystemGroupedBackground)
+                                )
                             }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -966,6 +975,7 @@ private struct AssistantIOSComposerDockView<
 }
 
 private struct AssistantIOSPinnedSkillsStrip: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.assistantTheme) private var theme
     let assistant: AssistantManager
     let enabledSkills: [AssistantSkill]
@@ -974,35 +984,33 @@ private struct AssistantIOSPinnedSkillsStrip: View {
         let pinnedIDs = assistant.pinnedSkillIDs
         let skillStore = assistant.skillStore
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                ForEach(enabledSkills) { skill in
-                    let pinned = pinnedIDs.contains(skill.id)
-                    let catIcon = skillStore.categoryDescriptor(for: skill.category).systemImage
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            assistant.togglePinnedSkill(skill.id)
+            AssistantGlassContainer(spacing: 7) {
+                HStack(spacing: 7) {
+                    ForEach(enabledSkills) { skill in
+                        let pinned = pinnedIDs.contains(skill.id)
+                        let catIcon = skillStore.categoryDescriptor(for: skill.category).systemImage
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                assistant.togglePinnedSkill(skill.id)
+                            }
+                        } label: {
+                            Label(skill.name, systemImage: pinned ? "checkmark.circle.fill" : catIcon)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(pinned ? theme.accentColor : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .assistantGlassCapsule(
+                                    tint: pinned
+                                        ? theme.accentColor.opacity(colorScheme == .dark ? 0.28 : 0.16)
+                                        : nil,
+                                    fallback: pinned
+                                        ? theme.accentFill
+                                        : Color(uiColor: .secondarySystemGroupedBackground),
+                                    strokeColor: pinned ? theme.accentColor.opacity(0.3) : Color.primary.opacity(0.05)
+                                )
                         }
-                    } label: {
-                        Label(skill.name, systemImage: pinned ? "checkmark.circle.fill" : catIcon)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(pinned ? theme.accentColor : .secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                pinned
-                                    ? theme.accentFill
-                                    : Color(uiColor: .secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(
-                                        pinned ? theme.accentColor.opacity(0.3) : Color.primary.opacity(0.05),
-                                        lineWidth: 0.5
-                                    )
-                            )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)

@@ -61,10 +61,13 @@ public struct AssistantIOSLiveOperationStrip: View {
                                 }
                             }
                             if let cmd = op.command, !cmd.isEmpty {
-                                Text("$ \(cmd)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.primary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                AssistantBoundedScrollView(maxHeight: 60) {
+                                    Text("$ \(cmd)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                             }
                         }
 
@@ -210,7 +213,7 @@ private struct AssistantTabBottomAccessoryContent: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(width: 28, height: 28)
-                        .background(Color.red, in: Circle())
+                        .glassEffect(.regular.tint(.red).interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Stop Generating", bundle: .module))
@@ -229,11 +232,11 @@ private struct AssistantTabBottomAccessoryContent: View {
                 } label: {
                     Image(systemName: canSend ? "arrow.up" : "keyboard")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(canSend ? Color.white : Color.secondary)
+                        .foregroundStyle(canSend ? Color.white : Color.primary.opacity(0.8))
                         .frame(width: 28, height: 28)
-                        .background(
-                            canSend ? theme.accentSolid : Color.primary.opacity(0.08),
-                            in: Circle()
+                        .glassEffect(
+                            canSend ? .regular.tint(theme.accentSolid).interactive() : .regular.interactive(),
+                            in: .circle
                         )
                 }
                 .buttonStyle(.plain)

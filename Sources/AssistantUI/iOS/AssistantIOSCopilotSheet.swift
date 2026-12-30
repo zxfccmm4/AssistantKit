@@ -16,9 +16,11 @@ import UIKit
 
 public struct AssistantIOSCopilotSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.assistantTheme) private var theme
 
     @Bindable var assistant: AssistantManager
+    let explicitConversationID: UUID?
     let title: String
     let contextBadgeTitle: String?
     let contextBadgeIcon: String
@@ -28,6 +30,7 @@ public struct AssistantIOSCopilotSheet: View {
     var codeActions: AssistantMarkdownCodeActions
     let onCaptureContext: (@MainActor () async -> AssistantAttachment?)?
 
+    @State private var scopedConversationID: UUID?
     @State private var inputText = ""
     @State private var pendingAttachments: [AssistantAttachment] = []
     @State private var autoAttachContext = true
@@ -36,6 +39,7 @@ public struct AssistantIOSCopilotSheet: View {
 
     public init(
         assistant: AssistantManager,
+        conversationID: UUID? = nil,
         title: String? = nil,
         contextBadgeTitle: String? = nil,
         contextBadgeIcon: String = "sparkles",
@@ -46,6 +50,8 @@ public struct AssistantIOSCopilotSheet: View {
         onCaptureContext: (@MainActor () async -> AssistantAttachment?)? = nil
     ) {
         self.assistant = assistant
+        self.explicitConversationID = conversationID
+        self._scopedConversationID = State(initialValue: conversationID)
         self.title = title ?? assistant.configuration.assistantName
         self.contextBadgeTitle = contextBadgeTitle
         self.contextBadgeIcon = contextBadgeIcon
@@ -56,7 +62,15 @@ public struct AssistantIOSCopilotSheet: View {
         self.onCaptureContext = onCaptureContext
     }
 
-    private var session: AssistantSession { assistant.activeSession }
+    private var resolvedConversationID: UUID {
+        scopedConversationID ?? explicitConversationID ?? assistant.activeConversationID
+    }
+
+    private var session: AssistantSession {
+        explicitConversationID != nil
+            ? assistant.session(for: resolvedConversationID)
+            : assistant.activeSession
+    }
 
     private var hasContent: Bool {
         session.hasVisibleMessages
@@ -136,7 +150,7 @@ public struct AssistantIOSCopilotSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Menu {
                         Button {
-                            assistant.createNewConversation()
+                            startNewConversation()
                         } label: {
                             Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
                         }
@@ -145,7 +159,7 @@ public struct AssistantIOSCopilotSheet: View {
                             Section(String(localized: "Templates", bundle: .module)) {
                                 ForEach(assistant.templateStore.templates) { template in
                                     Button {
-                                        assistant.createConversation(from: template)
+                                        startConversation(from: template)
                                     } label: {
                                         Text("\(template.icon) \(template.name)")
                                     }
@@ -164,7 +178,7 @@ public struct AssistantIOSCopilotSheet: View {
                             systemImage: "square.and.pencil"
                         )
                     } primaryAction: {
-                        assistant.createNewConversation()
+                        startNewConversation()
                     }
                     .accessibilityLabel(String(localized: "New Conversation", bundle: .module))
                 }
@@ -180,13 +194,34 @@ public struct AssistantIOSCopilotSheet: View {
         .assistantKeepAwake(while: !assistant.executingConversationIDs.isEmpty)
         .sheet(isPresented: $showTemplatesSheet) {
             AssistantChatTemplatesSheet(assistant: assistant) { template in
-                _ = assistant.createConversation(from: template)
+                startConversation(from: template)
             }
+        }
+        .onChange(of: explicitConversationID) { _, next in
+            scopedConversationID = next
+        }
+    }
+
+    private func startNewConversation() {
+        if explicitConversationID != nil {
+            scopedConversationID = assistant.createNewConversation(select: false).id
+        } else {
+            assistant.createNewConversation()
+        }
+    }
+
+    private func startConversation(from template: AssistantChatTemplate) {
+        if explicitConversationID != nil {
+            scopedConversationID = assistant.createConversation(from: template, select: false).id
+        } else {
+            assistant.createConversation(from: template)
         }
     }
 
     private var contextHeaderBar: some View {
-        HStack(spacing: 8) {
+        let activeTintFill = theme.accentColor.opacity(colorScheme == .dark ? 0.30 : 0.16)
+        let neutralFallback = Color(uiColor: .secondarySystemGroupedBackground)
+        return HStack(spacing: 8) {
             if let contextBadgeTitle, !contextBadgeTitle.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: contextBadgeIcon)
@@ -196,37 +231,58 @@ public struct AssistantIOSCopilotSheet: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(theme.accentFill, in: Capsule())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .assistantGlassCapsule(
+                    tint: activeTintFill,
+                    interactive: false,
+                    fallback: theme.accentFill
+                )
             }
 
             Spacer()
 
-            Toggle(isOn: Binding(
-                get: { assistant.inlineActivityStepsEnabled },
-                set: { assistant.inlineActivityStepsEnabled = $0 }
-            )) {
-                Label(String(localized: "Inline Steps", bundle: .module), systemImage: "list.bullet.indent")
-                    .font(.caption.weight(.medium))
-            }
-            .toggleStyle(.button)
-            .controlSize(.mini)
-            .tint(assistant.inlineActivityStepsEnabled ? theme.accentColor : .secondary)
+            AssistantGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button {
+                        assistant.inlineActivityStepsEnabled.toggle()
+                    } label: {
+                        Label(String(localized: "Inline Steps", bundle: .module), systemImage: "list.bullet.indent")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(assistant.inlineActivityStepsEnabled ? (colorScheme == .dark ? .white : theme.accentColor) : .secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .assistantGlassCapsule(
+                                tint: assistant.inlineActivityStepsEnabled ? activeTintFill : nil,
+                                fallback: assistant.inlineActivityStepsEnabled ? theme.accentFill : neutralFallback
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(assistant.inlineActivityStepsEnabled ? .isSelected : [])
 
-            if onCaptureContext != nil {
-                Toggle(isOn: $autoAttachContext) {
-                    Label(String(localized: "Auto Context", bundle: .module), systemImage: "text.viewfinder")
-                        .font(.caption.weight(.medium))
+                    if onCaptureContext != nil {
+                        Button {
+                            autoAttachContext.toggle()
+                        } label: {
+                            Label(String(localized: "Auto Context", bundle: .module), systemImage: "text.viewfinder")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(autoAttachContext ? (colorScheme == .dark ? .white : theme.accentColor) : .secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .assistantGlassCapsule(
+                                    tint: autoAttachContext ? activeTintFill : nil,
+                                    fallback: autoAttachContext ? theme.accentFill : neutralFallback
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(autoAttachContext ? .isSelected : [])
+                    }
                 }
-                .toggleStyle(.button)
-                .controlSize(.mini)
-                .tint(autoAttachContext ? theme.accentColor : .secondary)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color.clear)
     }
 
     private var emptyQuickActions: some View {
@@ -239,38 +295,43 @@ public struct AssistantIOSCopilotSheet: View {
                         .padding(.top, 6)
                 }
 
-                ForEach(quickPrompts) { preset in
-                    Button {
-                        sendPrompt(preset.prompt, explicitAttachments: pendingAttachments)
-                        pendingAttachments = []
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: preset.systemImage)
-                                .foregroundStyle(theme.accentColor)
-                                .frame(width: 22)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                if !preset.subtitle.isEmpty {
-                                    Text(preset.subtitle)
+                AssistantGlassContainer(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(quickPrompts) { preset in
+                            Button {
+                                sendPrompt(preset.prompt, explicitAttachments: pendingAttachments)
+                                pendingAttachments = []
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: preset.systemImage)
+                                        .foregroundStyle(theme.accentColor)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(preset.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        if !preset.subtitle.isEmpty {
+                                            Text(preset.subtitle)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                        .foregroundStyle(.tertiary)
                                 }
+                                .padding(12)
+                                .assistantGlassRoundedRect(
+                                    cornerRadius: 12,
+                                    fallback: Color(uiColor: .secondarySystemGroupedBackground),
+                                    strokeColor: Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                )
                             }
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                            .buttonStyle(.plain)
                         }
-                        .padding(12)
-                        .background(
-                            Color(uiColor: .secondarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(16)
