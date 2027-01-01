@@ -7130,6 +7130,40 @@
         }
       }
     },
+    "File is too large for full inline rendering; showing the head/tail excerpt. Use Save File or Share for the full original.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File is too large for full inline rendering; showing the head/tail excerpt. Use Save File or Share for the full original."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件过大，暂不直接渲染全文，当前显示头尾摘录；可通过“保存文件”或“分享”获取完整原文。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案過大，暫不直接算繪全文，目前顯示頭尾摘錄；可透過「儲存檔案」或「分享」取得完整原文。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルが大きすぎるため全文のインライン表示を省略し、先頭と末尾の抜粋を表示しています。全文は「ファイルを保存」または「共有」から取得できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일이 너무 커서 전체 인라인 표시 대신 앞뒤 발췌를 보여줍니다. 전체 원본은 파일 저장 또는 공유를 이용하세요."
+          }
+        }
+      }
+    },
     "Filter": {
       "localizations": {
         "en": {
@@ -15023,6 +15057,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "展開全部 %lld 個模型"
+          }
+        }
+      }
+    },
+    "Showing the full file (%lld lines). Only the head and tail excerpt are sent inline to the model.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the full file (%lld lines). Only the head and tail excerpt are sent inline to the model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前显示完整原文（共 %lld 行），内联仅向模型发送头尾摘录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前顯示完整原文（共 %lld 行），內嵌僅向模型傳送頭尾摘錄。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル全文（%lld 行）を表示しています。モデルには先頭と末尾の抜粋のみインライン送信されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 파일(%lld줄)을 표시하고 있습니다. 모델에는 앞뒤 발췌만 인라인으로 전송됩니다."
           }
         }
       }

@@ -103,7 +103,9 @@ public struct MessageAttachmentsView: View {
                             }
                         }
                         #if os(macOS)
-                        if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                        if (attachment.kind == .generatedFile || attachment.hasTruncatedOriginal),
+                           let data = attachment.resolvedFullTextData
+                        {
                             Button {
                                 AssistantGeneratedFileExporter.saveWithPanel(name: attachment.name, data: data)
                             } label: {
@@ -223,12 +225,29 @@ public struct AttachmentPreviewSheet: View {
         self.onAddToInput = onAddToInput
     }
 
+    private static let maxInlinePreviewBytes = 1_000_000
+
+    private var isOversizedForInlinePreview: Bool {
+        guard attachment.hasTruncatedOriginal, let data = attachment.resolvedFullTextData else { return false }
+        return data.count > Self.maxInlinePreviewBytes
+    }
+
     private var resolvedTextContent: String {
+        if attachment.hasTruncatedOriginal, let data = attachment.resolvedFullTextData {
+            if data.count <= Self.maxInlinePreviewBytes {
+                return String(decoding: data, as: UTF8.self)
+            }
+            return attachment.textContent
+        }
         if !attachment.textContent.isEmpty { return attachment.textContent }
         if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
             return String(decoding: data, as: UTF8.self)
         }
         return ""
+    }
+
+    private var canExportFullFile: Bool {
+        (attachment.kind == .generatedFile || attachment.hasTruncatedOriginal) && attachment.resolvedFullTextData != nil
     }
 
     public var body: some View {
@@ -259,14 +278,36 @@ public struct AttachmentPreviewSheet: View {
                 {
                     AssistantSandboxedHTMLPreview(html: html)
                 } else {
-                    ScrollView {
-                        Text(resolvedTextContent.isEmpty
-                            ? String(localized: "Empty attachment", bundle: .module)
-                            : resolvedTextContent)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(18)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if attachment.hasTruncatedOriginal {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text.magnifyingglass")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(
+                                    isOversizedForInlinePreview
+                                        ? String(localized: "File is too large for full inline rendering; showing the head/tail excerpt. Use Save File or Share for the full original.", bundle: .module)
+                                        : String(localized: "Showing the full file (\(attachment.totalLines ?? 0) lines). Only the head and tail excerpt are sent inline to the model.", bundle: .module)
+                                )
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(Color.primary.opacity(0.05))
+                            Divider()
+                        }
+                        ScrollView {
+                            Text(resolvedTextContent.isEmpty
+                                ? String(localized: "Empty attachment", bundle: .module)
+                                : resolvedTextContent)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(18)
+                        }
                     }
                 }
             }
@@ -286,7 +327,7 @@ public struct AttachmentPreviewSheet: View {
                     }
                 }
                 #if os(macOS)
-                if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                if canExportFullFile, let data = attachment.resolvedFullTextData {
                     ToolbarItem(placement: .automatic) {
                         Button {
                             AssistantGeneratedFileExporter.saveWithPanel(name: attachment.name, data: data)
@@ -296,7 +337,7 @@ public struct AttachmentPreviewSheet: View {
                     }
                 }
                 #endif
-                if attachment.kind == .generatedFile, let data = attachment.resolvedGeneratedFileData {
+                if canExportFullFile, let data = attachment.resolvedFullTextData {
                     ToolbarItem(placement: .automatic) {
                         ShareLink(
                             item: AssistantGeneratedFileTransferable(

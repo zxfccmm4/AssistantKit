@@ -731,6 +731,15 @@ public final class AssistantManager {
         if mcpGroupAllowed {
             active.append(contentsOf: mcpService.makeAssistantTools())
         }
+        let hasTruncatedFiles = (sessions[conversationID]?.messages ?? []).contains { msg in
+            msg.attachments.contains(where: \.hasTruncatedOriginal)
+        }
+        if hasTruncatedFiles {
+            active.append(ReadAttachmentFileTool(loadAttachments: { [weak self] in
+                guard let self else { return [] }
+                return self.sessions[conversationID]?.messages.flatMap(\.attachments) ?? []
+            }))
+        }
         return AssistantToolSet(tools: active, injectReason: true)
     }
 

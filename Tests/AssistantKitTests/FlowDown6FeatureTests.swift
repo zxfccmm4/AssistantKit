@@ -523,4 +523,127 @@ final class FlowDown6FeatureTests: XCTestCase {
         XCTAssertTrue(digitsOnly.contains("\(strict.estimatedTokens)"), "Expected \(strict.estimatedTokens) in: \(desc)")
         XCTAssertTrue(digitsOnly.contains("4000"), "Expected 4000 in: \(desc)")
     }
+
+    // MARK: - Large Text Attachment Head/Tail Truncation, Persistence & Tool Reads
+
+    @MainActor
+    func testLargeTextAttachmentTruncationPersistenceAndReadTool() async throws {
+        // 1) Small file stays inline with no sidecar data.
+        let smallData = Data((1 ... 10).map { "small line \($0)" }.joined(separator: "\n").utf8)
+        let small = try AssistantAttachment.makeTextFileAttachment(name: "small.txt", data: smallData)
+        XCTAssertFalse(small.isTruncated)
+        XCTAssertFalse(small.hasTruncatedOriginal)
+        XCTAssertNil(small.fileData)
+
+        // 2) 350-line file keeps head 100 + tail 100, omits middle, and saves full original bytes.
+        let fullText = (1 ... 350).map { "line \($0)" }.joined(separator: "\n")
+        let fullData = Data(fullText.utf8)
+        let truncated = try AssistantAttachment.makeTextFileAttachment(name: "server.log", data: fullData)
+        XCTAssertTrue(truncated.isTruncated)
+        XCTAssertTrue(truncated.hasTruncatedOriginal)
+        XCTAssertEqual(truncated.totalLines, 350)
+        XCTAssertEqual(truncated.originalByteCount, Int64(fullData.count))
+        XCTAssertEqual(truncated.fileData, fullData)
+        XCTAssertTrue(truncated.textContent.contains("line 1\n"))
+        XCTAssertTrue(truncated.textContent.contains("line 100"))
+        XCTAssertTrue(truncated.textContent.contains("omitted 150 lines"))
+        XCTAssertTrue(truncated.textContent.contains("line 251"))
+        XCTAssertTrue(truncated.textContent.contains("line 350"))
+        XCTAssertFalse(truncated.textContent.contains("line 175"))
+        XCTAssertFalse(truncated.formattedPromptBlock().contains("line 175"))
+        XCTAssertTrue(truncated.formattedPromptBlock().contains("read_attachment_file"))
+
+        // 3) Single gigantic line (> 65,535 chars) truncates by character edges.
+        let hugeLine = "HEAD_MARK_" + String(repeating: "z", count: 70_000) + "_TAIL_MARK"
+        let singleLineAtt = try AssistantAttachment.makeTextFileAttachment(name: "minified.js", data: Data(hugeLine.utf8))
+        XCTAssertTrue(singleLineAtt.isTruncated)
+        XCTAssertTrue(singleLineAtt.textContent.hasPrefix("HEAD_MARK_"))
+        XCTAssertTrue(singleLineAtt.textContent.hasSuffix("_TAIL_MARK"))
+        XCTAssertTrue(singleLineAtt.textContent.contains("chars) from middle") || singleLineAtt.textContent.contains("chars from middle"))
+        XCTAssertEqual(singleLineAtt.fileData, Data(hugeLine.utf8))
+
+        // 4) Files larger than 32 MB fail explicitly with textTooLong.
+        let oversized = Data(count: AssistantAttachment.maxTextAttachmentBytes + 1)
+        XCTAssertThrowsError(try AssistantAttachment.makeTextFileAttachment(name: "huge.log", data: oversized)) { error in
+            guard case AssistantTextAttachmentError.textTooLong = error else {
+                XCTFail("Expected textTooLong, got \(error)")
+                return
+            }
+        }
+
+        // 5) Legacy JSON without truncation metadata decodes cleanly.
+        let legacyJSON = """
+        {"id":"\(UUID().uuidString)","kind":"textFile","name":"legacy.txt","textContent":"hello"}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(AssistantAttachment.self, from: legacyJSON)
+        XCTAssertFalse(legacy.isTruncated)
+        XCTAssertNil(legacy.totalLines)
+
+        // 6) Disk persistence externalizes sidecar `.file.bin`, hydrates full bytes, and prunes on delete.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ak-largetxt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let suiteName = "com.assistantkit.tests.largetxt.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let diskStore = AssistantConversationDiskStore(baseDirectory: tempDir, storageNamespace: suiteName)
+        let conv = AssistantConversation(title: "Log Analysis", messageCount: 1)
+        let userMsg = AssistantChatMessage(role: .user, text: "Check middle lines", attachments: [truncated])
+        diskStore.saveIndex([conv])
+        diskStore.saveMessages([userMsg], for: conv.id)
+        diskStore.flushPendingWrites()
+
+        let hydrated = diskStore.loadMessages(for: conv.id)
+        let hydratedAtt = try XCTUnwrap(hydrated.first?.attachments.first)
+        XCTAssertTrue(hydratedAtt.hasTruncatedOriginal)
+        XCTAssertEqual(hydratedAtt.fileData, fullData)
+        XCTAssertNotNil(diskStore.attachmentFileURL(for: hydratedAtt))
+
+        // 7) `makeToolSet` registers `read_attachment_file` only when truncated files exist.
+        let config = AssistantConfiguration(storageNamespace: suiteName, diskDirectoryURL: tempDir)
+        let manager = AssistantManager(configuration: config, diskStore: diskStore, defaults: defaults)
+        let emptyConv = manager.createConversation(from: AssistantChatTemplate(name: "Empty", systemPrompt: ""), select: false)
+        XCTAssertFalse(manager.makeToolSet(for: emptyConv.id).schemas.contains(where: { $0.name == "read_attachment_file" }))
+
+        let session = manager.session(for: conv.id)
+        for _ in 0 ..< 50 where session.isLoadingMessages {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let toolSet = manager.makeToolSet(for: conv.id)
+        XCTAssertTrue(toolSet.schemas.contains(where: { $0.name == "read_attachment_file" }))
+
+        // 8) ReadAttachmentFileTool lists files and reads exact omitted middle lines.
+        let readTool = ReadAttachmentFileTool(loadAttachments: { [weak session] in
+            session?.messages.flatMap(\.attachments) ?? []
+        })
+        let dummyContext = AssistantToolContext(
+            conversationID: conv.id,
+            clientName: "Test",
+            reason: "list",
+            argumentOrder: [],
+            rawArgumentsJSON: "{}",
+            approvalGate: session.approvalGate
+        )
+        let listOutput = try await readTool.execute(AssistantToolArguments(json: "{}"), context: dummyContext)
+        XCTAssertFalse(listOutput.isError)
+        XCTAssertTrue(listOutput.text.contains("server.log"))
+        XCTAssertTrue(listOutput.text.contains(truncated.id.uuidString))
+
+        let rangeOutput = try await readTool.execute(
+            AssistantToolArguments(json: #"{"attachment":"server.log","start_line":170,"end_line":180}"#),
+            context: dummyContext
+        )
+        XCTAssertFalse(rangeOutput.isError)
+        XCTAssertTrue(rangeOutput.text.contains("170: line 170"))
+        XCTAssertTrue(rangeOutput.text.contains("175: line 175"))
+        XCTAssertTrue(rangeOutput.text.contains("180: line 180"))
+        XCTAssertTrue(rangeOutput.text.contains("start_line=181"))
+
+        // 9) Removing the message prunes the sidecar `.file.bin`.
+        let sidecarURL = try XCTUnwrap(diskStore.attachmentFileURL(for: hydratedAtt))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sidecarURL.path))
+        diskStore.saveMessages([], for: conv.id)
+        diskStore.flushPendingWrites()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecarURL.path))
+    }
 }

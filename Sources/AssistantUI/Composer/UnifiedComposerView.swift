@@ -60,6 +60,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     @State private var isDropTargeted = false
     @State private var pendingPDFImport: PendingPDFImport?
     @State private var activeAttachmentImports = 0
+    @State private var attachmentErrorMessage: String?
     @State private var speechController = AssistantSpeechController()
     @FocusState private var internalFocused: Bool
     #if os(macOS)
@@ -430,6 +431,30 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 .transition(.opacity)
             }
 
+            if let errorMessage = attachmentErrorMessage, !errorMessage.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button {
+                        attachmentErrorMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Dismiss", bundle: .module))
+                }
+                .padding(.horizontal, compact ? 11 : 14)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             ComposerVoiceTranscriptBanner(
                 speechController: speechController,
                 compact: compact
@@ -669,9 +694,15 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 }
             }
             var built: [AssistantAttachment] = []
+            var firstError: String?
             for url in standardURLs {
-                if let attachment = AssistantAttachmentBuilder.load(from: url) {
+                switch AssistantAttachmentBuilder.loadResult(from: url) {
+                case let .success(attachment):
                     built.append(attachment)
+                case let .failure(error):
+                    if firstError == nil {
+                        firstError = error.localizedDescription
+                    }
                 }
             }
             await MainActor.run {
@@ -682,6 +713,9 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 }
                 if !built.isEmpty {
                     attachments.append(contentsOf: built)
+                }
+                if let firstError {
+                    attachmentErrorMessage = firstError
                 }
             }
         }
@@ -820,65 +854,51 @@ private struct ComposerVoiceTranscriptBanner: View {
 
 public nonisolated enum AssistantAttachmentBuilder {
     public static func load(from url: URL) -> AssistantAttachment? {
+        try? loadResult(from: url).get()
+    }
+
+    public static func loadResult(from url: URL) -> Result<AssistantAttachment, Error> {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return buildAttachment(from: url)
+        return buildAttachmentResult(from: url)
     }
 
     public static func buildAttachment(from url: URL) -> AssistantAttachment? {
+        try? buildAttachmentResult(from: url).get()
+    }
+
+    public static func buildAttachmentResult(from url: URL) -> Result<AssistantAttachment, Error> {
         let ext = url.pathExtension.lowercased()
         if ext == "pdf" {
-            return buildPDFTextAttachment(from: url)
+            if let pdf = buildPDFTextAttachment(from: url) {
+                return .success(pdf)
+            }
+            return .failure(AssistantTextAttachmentError.unreadable)
         }
         if AssistantAudioProcessor.isAudioURL(url),
            let audioAttachment = AssistantAudioProcessor.makeAttachment(from: url)
         {
-            return audioAttachment
+            return .success(audioAttachment)
         }
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else { return nil }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+            return .failure(AssistantTextAttachmentError.unreadable)
+        }
         let name = url.lastPathComponent
         if AssistantImageProcessor.isImageData(data),
            let imageAttachment = buildImageAttachment(from: data, name: name)
         {
-            return imageAttachment
+            return .success(imageAttachment)
         }
         if AssistantAudioProcessor.isAudioData(data, fileExtension: ext),
            let audioAttachment = AssistantAudioProcessor.makeAttachment(from: data, name: name, suggestedExtension: ext)
         {
-            return audioAttachment
+            return .success(audioAttachment)
         }
-        let maxTextBytes = 256_000
-        let clipped = data.count > maxTextBytes ? data.prefix(maxTextBytes) : Data(data)
-        let text = String(decoding: clipped, as: UTF8.self)
-        let lines = Self.lineCount(in: text)
-        let subtitle = data.count > maxTextBytes
-            ? String(localized: "\(lines)+ lines (clipped)", bundle: .module)
-            : String(localized: "\(lines) lines", bundle: .module)
-        return AssistantAttachment(
-            kind: .textFile,
-            name: name,
-            textContent: text,
-            subtitle: subtitle
-        )
-    }
-
-    private static func lineCount(in text: String) -> Int {
-        var lines = 1
-        var previousWasCR = false
-        for byte in text.utf8 {
-            if byte == 0x0D {
-                lines += 1
-                previousWasCR = true
-            } else if byte == 0x0A {
-                if !previousWasCR {
-                    lines += 1
-                }
-                previousWasCR = false
-            } else {
-                previousWasCR = false
-            }
+        do {
+            return .success(try AssistantAttachment.makeTextFileAttachment(name: name, data: data))
+        } catch {
+            return .failure(error)
         }
-        return lines
     }
 
     public static func buildImageAttachment(from rawData: Data, name: String) -> AssistantAttachment? {

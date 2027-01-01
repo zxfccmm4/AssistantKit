@@ -125,6 +125,14 @@ public nonisolated final class AssistantConversationDiskStore: @unchecked Sendab
         conversationAttachmentsDirectory(for: id)
     }
 
+    /// Resolves the on-disk full-file sidecar URL for a `.generatedFile` or truncated `.textFile` attachment.
+    public func attachmentFileURL(for attachment: AssistantAttachment) -> URL? {
+        guard let rel = attachment.fileBlobFileName else { return nil }
+        let url = safeBlobURL(relativePath: rel)
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     public func loadIndex() -> [AssistantConversation] {
         ioQueue.sync {
             guard let data = try? Data(contentsOf: indexURL) else { return [] }
