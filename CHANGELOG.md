@@ -2,6 +2,16 @@
 
 All notable changes to AssistantKit are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com) and follows [Semantic Versioning](https://semver.org).
 
+## 0.6.0 - 2027-01-02
+
+### Features
+- **Capped `min(80%, 400k)` auto-compaction & explicit overflow errors**: Add `ConversationContextBuilder.maxAutoCompactionThresholdTokens = 400_000`, `autoCompactionBudgetRatio = 0.80`, and `autoCompactionThreshold(for:)` so large-window models (e.g., 1M tokens) compact early at 400k instead of waiting until 800k. Add `allowHistoryPruning: Bool = true` and `PreparedContext.exceedsBudget`, and switch `AssistantSession.runRemoteProviderLoop` (including the final tool-limit wrap-up turn) to `allowHistoryPruning: false` so requests still exceeding the budget throw `RemoteLLMError.contextLengthExceeded(estimatedTokens:budget:)` instead of silently dropping earlier messages.
+- **Large text attachment head/tail truncation, persisted originals & on-demand `read_attachment_file` tool**: Raise text file support to `32 MB` with explicit `AssistantTextAttachmentError` handling. Files exceeding `200` lines or `65,535` characters are trimmed to head + tail excerpts (`100` lines / `30,000` chars per edge) inline with an omission marker while storing full original bytes in `fileData` (externalized to `<convID>/<attID>.file.bin` with orphan GC and `AssistantConversationDiskStore.attachmentFileURL(for:)`). Add backward-compatible truncation metadata (`isTruncated`, `totalLines`, `totalCharacters`, `originalByteCount`), automatic `ReadAttachmentFileTool` (`read_attachment_file`) registration only when a conversation actually contains truncated text attachments (zero Prompt Cache impact otherwise), dismissible >32 MB error banner in `UnifiedComposerView`, and full-file preview (1 MB inline guard) / Save File / Share controls in `AttachmentPreviewSheet`.
+- **5-language localizations & tests**: Expand `Localizable.xcstrings` to `AssistantKit` (182 keys) and `AssistantUI` (542 keys) across `en`, `zh-Hans`, `zh-Hant`, `ja`, and `ko`, and add `testMacComposerHeightCacheAndCoalescedSync`, `testAutoCompactionThresholdAndExplicitOverflowWithoutSilentPruning`, and `testLargeTextAttachmentTruncationPersistenceAndReadTool` (65 tests total: 64 macOS unit tests + 1 iOS Simulator focus test).
+
+### Performance
+- **Smooth composer typing on macOS & iOS**: Coalesce `MacComposerTextView` and `IOSComposerTextView` writes to SwiftUI `@Binding var text` with a `220ms` idle debounce (emitting `onHasLiveTextChanged` only on `empty ↔ non-empty` transitions and flushing immediately on blur, send, disappear, dismantle, voice dictation, drop, and conversation switches via `AssistantManager.setDraftText(_:for:)`). Cache measured text heights by editing revision (`NSTextStorage.didProcessEditingNotification`), width, font, insets, and `maxLines` to eliminate redundant TextKit relayouts, and animate deduplicated line-height changes in `UnifiedComposerView` with interruptible `.spring(duration: 0.24, bounce: 0.0)` while respecting `accessibilityReduceMotion` and IME `hasMarkedText()` protection.
+
 ## 0.5.0 - 2026-12-30
 
 ### Features

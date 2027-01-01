@@ -126,7 +126,7 @@ AssistantKit/
 ├── Examples/
 │   └── AssistantDemo/                     # 跨平台 macOS & iOS/iPadOS Demo（内置 Mock SSE + MCP + 进程内 AssistantLLMBackend）
 └── Tests/
-    └── AssistantKitTests/                 # 62 项测试（61 项 macOS 单元测试 + iOS 模拟器输入框焦点测试）
+    └── AssistantKitTests/                 # 65 项测试（64 项 macOS 单元测试 + iOS 模拟器输入框焦点测试）
 ```
 
 ---
@@ -137,7 +137,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.5.0"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.6.0"),
 ]
 ```
 
@@ -426,7 +426,7 @@ category: general
 
 ## 多语言支持
 
-`AssistantKit`（174 条词条）、`AssistantUI`（540 条词条）与 `AssistantDemoShared`（94 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
+`AssistantKit`（182 条词条）、`AssistantUI`（542 条词条）与 `AssistantDemoShared`（94 条词条）均内置通过 `bundle: .module` 加载的 `Localizable.xcstrings` 字符串目录，原生覆盖 5 种语言：
 
 - 英语（`en`）
 - 简体中文（`zh-Hans`）
@@ -442,7 +442,7 @@ category: general
 swift test
 ```
 
-全部 61 项 macOS 单元测试覆盖 OpenAI Chat Completions / Responses / Anthropic 三协议请求构建、流式聚合与长度截断原因解析、Prompt Caching 切点复用与失效原因提示、回复历史版本与完整下游分支树、`.assistantconv` 归档合并、流式崩溃恢复草稿、可选思考过程全文搜索、工具生成文件外置 sidecar 与隔离预览、MCP 会话/分页/Keychain/多模态返回、Apple `FoundationModels` 工具桥接、音频/ImageIO/PDF 处理与外置附件、Markdown 感知引用解析、配置导入导出脱敏与端点 Origin 密钥绑定、自定义 `AssistantLLMBackend` 与 `AssistantLocalInferenceQueue`、模型目录与能力编解码、触感强度持久化、macOS 中文输入法/快捷键/拖拽行为、`AssistantBoundedScrollView` 与 `ToolApprovalCardView` 多行高度限幅、工具 Schema 与审批门控、上下文压缩、`SKILL.md` 生命周期、对话长图导出、Metal 着色器编译及安全/性能回归验证；另含 1 项 iOS 模拟器测试（`IOSComposerFocusTests`），实测验证 `TabView + .assistantBottomAccessory` 展开后的 UIKit `UITextView` First Responder 激活与点击命中。
+全部 64 项 macOS 单元测试覆盖 OpenAI Chat Completions / Responses / Anthropic 三协议请求构建、流式聚合与长度截断原因解析、Prompt Caching 切点复用与失效原因提示、回复历史版本与完整下游分支树、`.assistantconv` 归档合并、流式崩溃恢复草稿、可选思考过程全文搜索、工具生成文件外置 sidecar 与隔离预览、大文本附件头尾截断与 `read_attachment_file` 按行读取、`min(80%, 400k)` 自动压缩阈值与显式超限报错、MCP 会话/分页/Keychain/多模态返回、Apple `FoundationModels` 工具桥接、音频/ImageIO/PDF 处理与外置附件、Markdown 感知引用解析、配置导入导出脱敏与端点 Origin 密钥绑定、自定义 `AssistantLLMBackend` 与 `AssistantLocalInferenceQueue`、模型目录与能力编解码、触感强度持久化、macOS 中文输入法/高度缓存/防抖同步/快捷键/拖拽行为、`AssistantBoundedScrollView` 与 `ToolApprovalCardView` 多行高度限幅、工具 Schema 与审批门控、上下文压缩、`SKILL.md` 生命周期、对话长图导出、Metal 着色器编译及安全/性能回归验证；另含 1 项 iOS 模拟器测试（`IOSComposerFocusTests`），实测验证 `TabView + .assistantBottomAccessory` 展开后的 UIKit `UITextView` First Responder 激活与点击命中。
 
 使用 `xcodebuild` 验证 iOS 模拟器编译：
 

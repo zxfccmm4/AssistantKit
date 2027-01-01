@@ -126,7 +126,7 @@ AssistantKit/
 ├── Examples/
 │   └── AssistantDemo/                     # Cross-platform macOS & iOS/iPadOS Demo (Mock SSE + MCP + in-process AssistantLLMBackend)
 └── Tests/
-    └── AssistantKitTests/                 # 62 tests (61 macOS unit tests + iOS Simulator composer focus test)
+    └── AssistantKitTests/                 # 65 tests (64 macOS unit tests + iOS Simulator composer focus test)
 ```
 
 ---
@@ -137,7 +137,7 @@ AssistantKit/
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.5.0"),
+    .package(url: "https://github.com/zxfccmm4/AssistantKit.git", from: "0.6.0"),
 ]
 ```
 
@@ -426,7 +426,7 @@ category: general
 
 ## Localization
 
-`AssistantKit` (174 keys), `AssistantUI` (540 keys), and `AssistantDemoShared` (94 keys) all ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
+`AssistantKit` (182 keys), `AssistantUI` (542 keys), and `AssistantDemoShared` (94 keys) all ship with `Localizable.xcstrings` catalogs loaded via `bundle: .module`, with complete translations for:
 
 - English (`en`)
 - Simplified Chinese (`zh-Hans`)
@@ -442,7 +442,7 @@ category: general
 swift test
 ```
 
-All 61 macOS unit tests verify OpenAI Chat Completions / Responses / Anthropic protocol payloads, streaming aggregation & stop reasons, Prompt Caching trim anchors & reset diagnostics, reply versions & downstream branch trees, `.assistantconv` archive merging, streaming crash-recovery checkpoints, optional reasoning search, tool-generated file sidecars, MCP session/pagination/Keychain/multimodal handling, Apple FoundationModels tool bridging, audio/ImageIO/PDF processing & externalized sidecars, Markdown-aware citation resolution, config exchange redaction & endpoint-origin binding, custom `AssistantLLMBackend` & `AssistantLocalInferenceQueue`, provider catalog & capability codecs, haptic persistence, macOS IME composer & drag-drop behavior, bounded multi-line scroll clamping in `AssistantBoundedScrollView` and `ToolApprovalCardView`, tool schemas, approval gates, context compaction, `SKILL.md` lifecycle, image capture, Metal shaders, and safety/performance regressions. An additional iOS Simulator test (`IOSComposerFocusTests`) verifies live UIKit `UITextView` first-responder activation and hit-testing inside `TabView` + `.assistantBottomAccessory`.
+All 64 macOS unit tests verify OpenAI Chat Completions / Responses / Anthropic protocol payloads, streaming aggregation & stop reasons, Prompt Caching trim anchors & reset diagnostics, reply versions & downstream branch trees, `.assistantconv` archive merging, streaming crash-recovery checkpoints, optional reasoning search, tool-generated file sidecars, large text attachment head/tail truncation & `read_attachment_file` line-range reads, `min(80%, 400k)` auto-compaction thresholds & explicit overflow errors, MCP session/pagination/Keychain/multimodal handling, Apple FoundationModels tool bridging, audio/ImageIO/PDF processing & externalized sidecars, Markdown-aware citation resolution, config exchange redaction & endpoint-origin binding, custom `AssistantLLMBackend` & `AssistantLocalInferenceQueue`, provider catalog & capability codecs, haptic persistence, macOS IME composer height caching/coalesced sync & drag-drop behavior, bounded multi-line scroll clamping in `AssistantBoundedScrollView` and `ToolApprovalCardView`, tool schemas, approval gates, context compaction, `SKILL.md` lifecycle, image capture, Metal shaders, and safety/performance regressions. An additional iOS Simulator test (`IOSComposerFocusTests`) verifies live UIKit `UITextView` first-responder activation and hit-testing inside `TabView` + `.assistantBottomAccessory`.
 
 To verify iOS compilation and UI focus tests via `xcodebuild`:
 
