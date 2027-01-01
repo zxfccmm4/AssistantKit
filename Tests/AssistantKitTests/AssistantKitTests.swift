@@ -500,6 +500,8 @@ final class AssistantKitTests: XCTestCase {
         sendBehavior: AssistantComposerSendBehavior = .returnToSend,
         pasteLargeTextAsAttachment: Bool = true,
         largeTextPasteThreshold: Int = 1_000,
+        onHasLiveTextChanged: @escaping (Bool) -> Void = { _ in },
+        onHeightChanged: ((CGFloat, Bool) -> Void)? = nil,
         onPasteImageData: @escaping (Data) -> Void = { _ in },
         onPasteFileURLs: @escaping ([URL]) -> Void = { _ in },
         onPasteLargeText: @escaping (String) -> Void = { _ in },
@@ -533,7 +535,8 @@ final class AssistantKitTests: XCTestCase {
             largeTextPasteThreshold: largeTextPasteThreshold,
             controller: controller,
             onFocusChanged: { _ in },
-            onHasLiveTextChanged: { _ in },
+            onHasLiveTextChanged: onHasLiveTextChanged,
+            onHeightChanged: onHeightChanged,
             onPasteImageData: onPasteImageData,
             onPasteFileURLs: onPasteFileURLs,
             onPasteLargeText: onPasteLargeText,
@@ -542,6 +545,9 @@ final class AssistantKitTests: XCTestCase {
         let coordinator = view.makeCoordinator()
         let scrollView = MacComposerScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         scrollView.maxLines = maxLines
+        scrollView.onHeightChanged = { [weak coordinator] height, animated in
+            coordinator?.handleHeightChanged(height, animated: animated)
+        }
         let textView = MacComposerNSTextView.makeEditor()
         textView.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
         textView.delegate = coordinator
@@ -551,8 +557,12 @@ final class AssistantKitTests: XCTestCase {
         coordinator.scrollView = scrollView
         coordinator.textView = textView
         coordinator.lastSyncedText = initialText
+        coordinator.lastHasLiveText = !initialText.allSatisfy(\.isWhitespace)
         textView.onMarkedTextChanged = { [weak coordinator] in
             coordinator?.handleMarkedTextChanged()
+        }
+        textView.onTextStorageChanged = { [weak scrollView] in
+            scrollView?.markTextChanged()
         }
         textView.onSubmit = { [weak coordinator] in
             coordinator?.handleSubmit()
@@ -868,6 +878,79 @@ final class AssistantKitTests: XCTestCase {
         pb.setString(longText, forType: .string)
         XCTAssertTrue(textView.handleAttachmentPaste(from: pb, forceAsAttachment: false))
         XCTAssertEqual(pastedLargeStrings.last, longText)
+    }
+
+    func testMacComposerHeightCacheAndCoalescedSync() {
+        var liveTextTransitions: [Bool] = []
+        var heightEvents: [(CGFloat, Bool)] = []
+        let harness = makeMacComposerHarness(
+            initialText: "",
+            maxLines: 5,
+            onHasLiveTextChanged: { liveTextTransitions.append($0) },
+            onHeightChanged: { height, animated in
+                heightEvents.append((height, animated))
+            }
+        )
+        let scrollView = harness.scrollView
+        let textView = harness.textView
+        let coordinator = harness.coordinator
+
+        // Prime initial height measurement (unanimated).
+        scrollView.invalidateComposerHeight(force: true, notifyHeightChange: true, animated: false)
+        let singleLineHeight = scrollView.preferredHeight(forWidth: 320)
+        let initialRecomputes = scrollView.heightRecomputeCount
+        XCTAssertEqual(heightEvents.count, 1)
+        XCTAssertEqual(heightEvents[0].1, false)
+
+        // Repeated reads at the same width hit the height cache without relayout.
+        XCTAssertEqual(scrollView.preferredHeight(forWidth: 320), singleLineHeight, accuracy: 0.5)
+        XCTAssertEqual(scrollView.preferredHeight(forWidth: 320), singleLineHeight, accuracy: 0.5)
+        XCTAssertEqual(scrollView.heightRecomputeCount, initialRecomputes)
+
+        // Simulate rapid single-line typing: `onHasLiveTextChanged` fires once, bound text is coalesced.
+        let notif = Notification(name: NSText.didChangeNotification, object: textView)
+        for char in ["H", "He", "Hel", "Hell", "Hello"] {
+            textView.string = char
+            coordinator.textDidChange(notif)
+        }
+        XCTAssertEqual(liveTextTransitions, [true], "Should notify live-text only on empty->non-empty edge")
+        XCTAssertEqual(harness.getBoundText(), "", "Coalesced sync must not write parent.text on every keystroke")
+        XCTAssertTrue(coordinator.hasPendingSync)
+        XCTAssertEqual(heightEvents.count, 1, "Same-line typing must not emit height-change events")
+        XCTAssertGreaterThan(scrollView.heightRecomputeCount, initialRecomputes, "Direct string edits must invalidate cache")
+
+        // Crossing to a second line emits an animated height-change event.
+        textView.string = "Hello\nWorld"
+        coordinator.textDidChange(notif)
+        XCTAssertEqual(heightEvents.count, 2)
+        XCTAssertGreaterThan(heightEvents[1].0, singleLineHeight)
+        XCTAssertTrue(heightEvents[1].1)
+
+        // Blur immediately flushes the pending draft to the SwiftUI binding.
+        coordinator.handleFocusChanged(false)
+        XCTAssertFalse(coordinator.hasPendingSync)
+        XCTAssertEqual(harness.getBoundText(), "Hello\nWorld")
+
+        // Debounced idle timer also flushes automatically after typing pauses.
+        textView.string = "Hello\nWorld!"
+        coordinator.textDidChange(notif)
+        XCTAssertEqual(harness.getBoundText(), "Hello\nWorld")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertFalse(coordinator.hasPendingSync)
+        XCTAssertEqual(harness.getBoundText(), "Hello\nWorld!")
+
+        // Clearing emits an animated shrink back to one line and resets live-text tracking.
+        harness.controller.clearText()
+        XCTAssertEqual(heightEvents.last?.0 ?? 0, singleLineHeight, accuracy: 0.5)
+        XCTAssertEqual(heightEvents.last?.1, true)
+        XCTAssertFalse(coordinator.hasPendingSync)
+
+        // Typing again after clear notifies empty->non-empty once more, and commitAndReadText drains pending sync.
+        textView.string = "a"
+        coordinator.textDidChange(notif)
+        XCTAssertEqual(liveTextTransitions, [true, true])
+        XCTAssertEqual(harness.controller.commitAndReadText(), "a")
+        XCTAssertFalse(coordinator.hasPendingSync)
     }
     #endif
 

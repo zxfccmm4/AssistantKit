@@ -33,6 +33,7 @@ private struct PendingPDFImport: Identifiable, Sendable {
 
 public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: View>: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.assistantTheme) private var theme
 
     @Bindable var assistant: AssistantManager
@@ -50,6 +51,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     let onCustomAttach: (() -> Void)?
     let onDismissKeyboard: (() -> Void)?
     let onFocusChanged: ((Bool) -> Void)?
+    let onFlushDraftForConversation: ((UUID, String) -> Void)?
     let onSend: ((String, [AssistantAttachment]) -> Void)?
     let leadingSettings: () -> LeadingSettings
     let extraAttachActions: () -> ExtraAttachActions
@@ -64,9 +66,12 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
     @State private var macEditorController = MacComposerEditorController()
     @State private var macEditorFocused = false
     @State private var macHasLiveText = false
+    @State private var macEditorHeight: CGFloat?
     #elseif os(iOS)
     @State private var iosEditorController = IOSComposerEditorController()
     @State private var iosEditorFocused = false
+    @State private var iosHasLiveText = false
+    @State private var iosEditorHeight: CGFloat?
     @State private var showPhotosPicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     #endif
@@ -87,6 +92,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         onCustomAttach: (() -> Void)? = nil,
         onDismissKeyboard: (() -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
+        onFlushDraftForConversation: ((UUID, String) -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil,
         @ViewBuilder leadingSettings: @escaping () -> LeadingSettings,
         @ViewBuilder extraAttachActions: @escaping () -> ExtraAttachActions
@@ -106,6 +112,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         self.onCustomAttach = onCustomAttach
         self.onDismissKeyboard = onDismissKeyboard
         self.onFocusChanged = onFocusChanged
+        self.onFlushDraftForConversation = onFlushDraftForConversation
         self.onSend = onSend
         self.leadingSettings = leadingSettings
         self.extraAttachActions = extraAttachActions
@@ -132,7 +139,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         #if os(macOS)
         return assistant.isReadyToChat && !session.isStreaming && (hasTextContent || macHasLiveText || !attachments.isEmpty)
         #else
-        return assistant.isReadyToChat && !session.isStreaming && (hasTextContent || !attachments.isEmpty)
+        return assistant.isReadyToChat && !session.isStreaming && (hasTextContent || iosHasLiveText || !attachments.isEmpty)
         #endif
     }
 
@@ -241,6 +248,11 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         }
         #endif
         .onDisappear {
+            #if os(macOS)
+            macEditorController.flushPendingSync()
+            #elseif os(iOS)
+            iosEditorController.flushPendingSync()
+            #endif
             if speechController.isRecording {
                 speechController.stop(commit: false)
             }
@@ -287,6 +299,10 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                         macHasLiveText = hasLive
                     }
                 },
+                onHeightChanged: { nextHeight, animated in
+                    applyMacEditorHeight(nextHeight, animated: animated)
+                },
+                onFlushDraftForConversation: onFlushDraftForConversation,
                 onPasteImageData: { rawData in
                     importImageData(rawData, name: String(localized: "Pasted Image", bundle: .module))
                 },
@@ -301,8 +317,10 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
             .focused(effectiveFocus)
             .focusEffectDisabled()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: macEditorHeight)
             .onChange(of: session.conversationID) { _, _ in
                 macHasLiveText = hasTextContent
+                macEditorHeight = nil
             }
             .onChange(of: text) { _, next in
                 let hasTrimmed = !next.allSatisfy(\.isWhitespace)
@@ -322,6 +340,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 hasAttachments: !attachments.isEmpty,
                 maxLines: compact ? 5 : 7,
                 accentColor: theme.accentColor,
+                conversationID: session.conversationID,
                 focusRequestToken: focusRequestToken,
                 autoFocusOnAppear: autoFocusOnAppear,
                 pasteLargeTextAsAttachment: assistant.pasteLargeTextAsAttachment,
@@ -336,6 +355,15 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                         onFocusChanged?(focused)
                     }
                 },
+                onHasLiveTextChanged: { hasLive in
+                    if iosHasLiveText != hasLive {
+                        iosHasLiveText = hasLive
+                    }
+                },
+                onHeightChanged: { nextHeight, animated in
+                    applyIOSEditorHeight(nextHeight, animated: animated)
+                },
+                onFlushDraftForConversation: onFlushDraftForConversation,
                 onPasteImageData: { rawData in
                     importImageData(rawData, name: String(localized: "Pasted Image", bundle: .module))
                 },
@@ -345,6 +373,19 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 onSubmit: submit
             )
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: iosEditorHeight)
+            .onChange(of: session.conversationID) { _, _ in
+                iosHasLiveText = hasTextContent
+                iosEditorHeight = nil
+            }
+            .onChange(of: text) { _, next in
+                let hasTrimmed = !next.allSatisfy(\.isWhitespace)
+                if hasTrimmed {
+                    if !iosHasLiveText { iosHasLiveText = true }
+                } else if iosHasLiveText && !iosEditorController.hasLiveNonWhitespaceText {
+                    iosHasLiveText = false
+                }
+            }
             #endif
 
             if unsupportedVisual {
@@ -430,12 +471,17 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 onToggleVoice: {
                     AssistantHaptics.play(.lightTap, strength: assistant.hapticStrength)
                     speechController.toggle { spoken in
-                        if text.isEmpty {
+                        #if os(macOS)
+                        let current = macEditorController.commitAndReadText() ?? text
+                        #else
+                        let current = iosEditorController.commitAndReadText() ?? text
+                        #endif
+                        if current.isEmpty {
                             text = spoken
-                        } else if text.hasSuffix(" ") || text.hasSuffix("\n") {
-                            text += spoken
+                        } else if current.hasSuffix(" ") || current.hasSuffix("\n") {
+                            text = current + spoken
                         } else {
-                            text += " " + spoken
+                            text = current + " " + spoken
                         }
                     }
                 },
@@ -536,6 +582,38 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         #endif
     }
 
+    #if os(macOS)
+    private func applyMacEditorHeight(_ nextHeight: CGFloat, animated: Bool) {
+        guard let current = macEditorHeight else {
+            macEditorHeight = nextHeight
+            return
+        }
+        guard abs(current - nextHeight) > 0.5 else { return }
+        if animated && !reduceMotion {
+            withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                macEditorHeight = nextHeight
+            }
+        } else {
+            macEditorHeight = nextHeight
+        }
+    }
+    #elseif os(iOS)
+    private func applyIOSEditorHeight(_ nextHeight: CGFloat, animated: Bool) {
+        guard let current = iosEditorHeight else {
+            iosEditorHeight = nextHeight
+            return
+        }
+        guard abs(current - nextHeight) > 0.5 else { return }
+        if animated && !reduceMotion {
+            withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                iosEditorHeight = nextHeight
+            }
+        } else {
+            iosEditorHeight = nextHeight
+        }
+    }
+    #endif
+
     private func submit() {
         guard assistant.isReadyToChat, !session.isStreaming, !hasUnsupportedVisualInput, !hasUnsupportedAudioInput else { return }
         if speechController.isRecording {
@@ -558,6 +636,7 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         iosEditorController.clearText()
         iosEditorController.dismissKeyboard()
         iosEditorFocused = false
+        iosHasLiveText = false
         text = ""
         attachments = []
         #endif
@@ -683,7 +762,12 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
                 if assistant.pasteLargeTextAsAttachment && dropped.count >= assistant.largeTextPasteThreshold {
                     attachments.append(AssistantAttachment.makePastedTextAttachment(dropped))
                 } else {
-                    text = text.isEmpty ? dropped : text + "\n" + dropped
+                    #if os(macOS)
+                    let current = macEditorController.commitAndReadText() ?? text
+                    #else
+                    let current = iosEditorController.commitAndReadText() ?? text
+                    #endif
+                    text = current.isEmpty ? dropped : current + "\n" + dropped
                 }
             },
             onAttachments: { built in
@@ -927,6 +1011,7 @@ public extension UnifiedComposerView where LeadingSettings == EmptyView, ExtraAt
         onCustomAttach: (() -> Void)? = nil,
         onDismissKeyboard: (() -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
+        onFlushDraftForConversation: ((UUID, String) -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil
     ) {
         self.init(
@@ -945,6 +1030,7 @@ public extension UnifiedComposerView where LeadingSettings == EmptyView, ExtraAt
             onCustomAttach: onCustomAttach,
             onDismissKeyboard: onDismissKeyboard,
             onFocusChanged: onFocusChanged,
+            onFlushDraftForConversation: onFlushDraftForConversation,
             onSend: onSend,
             leadingSettings: { EmptyView() },
             extraAttachActions: { EmptyView() }
@@ -969,6 +1055,7 @@ public extension UnifiedComposerView where ExtraAttachActions == EmptyView {
         onCustomAttach: (() -> Void)? = nil,
         onDismissKeyboard: (() -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
+        onFlushDraftForConversation: ((UUID, String) -> Void)? = nil,
         onSend: ((String, [AssistantAttachment]) -> Void)? = nil,
         @ViewBuilder leadingSettings: @escaping () -> LeadingSettings
     ) {
@@ -988,6 +1075,7 @@ public extension UnifiedComposerView where ExtraAttachActions == EmptyView {
             onCustomAttach: onCustomAttach,
             onDismissKeyboard: onDismissKeyboard,
             onFocusChanged: onFocusChanged,
+            onFlushDraftForConversation: onFlushDraftForConversation,
             onSend: onSend,
             leadingSettings: leadingSettings,
             extraAttachActions: { EmptyView() }

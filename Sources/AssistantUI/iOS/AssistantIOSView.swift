@@ -910,6 +910,9 @@ private struct AssistantIOSComposerDockView<
                                 assistant.isComposerActive = false
                             }
                         },
+                        onFlushDraftForConversation: { id, draft in
+                            assistant.setDraftText(draft, for: id)
+                        },
                         onSend: { text, attached in
                             assistant.draftText = ""
                             assistant.draftAttachments = []
@@ -935,7 +938,6 @@ private struct AssistantIOSComposerDockView<
             attachments = assistant.draftAttachments
         }
         .onDisappear {
-            assistant.draftText = inputText
             assistant.draftAttachments = attachments
             isComposerFocused = false
         }

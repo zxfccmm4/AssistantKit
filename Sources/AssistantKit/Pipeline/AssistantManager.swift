@@ -587,6 +587,13 @@ public final class AssistantManager {
         }
     }
 
+    public func setDraftText(_ text: String, for conversationID: UUID) {
+        let current = draftBuffer[conversationID] ?? conversation(id: conversationID)?.draftText ?? ""
+        guard current != text else { return }
+        draftBuffer[conversationID] = text
+        scheduleDraftPersist(for: conversationID)
+    }
+
     public func flushDraft(for conversationID: UUID? = nil) {
         let cid = conversationID ?? activeConversationID
         draftPersistTask?.cancel()

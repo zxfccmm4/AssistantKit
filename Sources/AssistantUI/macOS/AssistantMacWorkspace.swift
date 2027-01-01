@@ -1186,6 +1186,9 @@ private struct AssistantMacComposerDock<
                 zoomNamespace: zoomNamespace,
                 onOpenSkills: onOpenSkills,
                 onTapContext: nil,
+                onFlushDraftForConversation: { id, draft in
+                    assistant.setDraftText(draft, for: id)
+                },
                 onSend: { text, attached in
                     assistant.draftText = ""
                     assistant.draftAttachments = []

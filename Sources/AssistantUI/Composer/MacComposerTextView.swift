@@ -98,19 +98,25 @@ internal final class MacComposerEditorController {
             }
         }
         let current = textView.string
-        coordinator?.lastSyncedText = current
+        coordinator?.markTextSynchronized(current)
         return current
+    }
+
+    /// Immediately flushes any pending coalesced edit to the SwiftUI binding.
+    func flushPendingSync() {
+        coordinator?.flushPendingSync()
     }
 
     /// Immediately clears editor content, discards any IME session, resets
     /// selection and scroll offset, and shrinks the editor back to one line.
     func clearText() {
         guard let textView, let coordinator else { return }
+        coordinator.cancelPendingSync()
         coordinator.performProgrammaticUpdate {
             textView.clearAllTextAndIME()
         }
-        coordinator.lastSyncedText = ""
-        scrollView?.invalidateComposerHeight()
+        coordinator.markTextCleared()
+        scrollView?.invalidateComposerHeight(force: true, notifyHeightChange: true, animated: true)
     }
 
     var hasLiveNonWhitespaceText: Bool {
@@ -129,16 +135,32 @@ internal final class MacComposerEditorController {
 // MARK: - Native Scroll View Container
 
 internal final class MacComposerScrollView: NSScrollView {
+    private struct HeightCacheKey: Equatable {
+        let revision: UInt64
+        let widthHalfPoints: Int
+        let font: NSFont
+        let maxLines: Int
+        let verticalInsetHalfPoints: Int
+    }
+
     var maxLines: Int = 7 {
         didSet {
             if maxLines != oldValue {
-                invalidateComposerHeight()
+                heightCacheKey = nil
+                invalidateComposerHeight(force: true, notifyHeightChange: true, animated: true)
             }
         }
     }
 
+    var onHeightChanged: ((CGFloat, Bool) -> Void)?
+
     private var lastLayoutWidth: CGFloat = 0
+    private var textRevision: UInt64 = 0
+    private var heightCacheKey: HeightCacheKey?
+    private var cachedDocHeight: CGFloat = 20
     private var cachedPreferredHeight: CGFloat = 20
+    private var lastNotifiedHeight: CGFloat?
+    internal private(set) var heightRecomputeCount = 0
 
     var composerTextView: MacComposerNSTextView? {
         documentView as? MacComposerNSTextView
@@ -157,6 +179,11 @@ internal final class MacComposerScrollView: NSScrollView {
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: cachedPreferredHeight)
+    }
+
+    func markTextChanged() {
+        textRevision &+= 1
+        heightCacheKey = nil
     }
 
     override func layout() {
@@ -181,56 +208,92 @@ internal final class MacComposerScrollView: NSScrollView {
         }
         if abs(lastLayoutWidth - availableSize.width) > 0.5 {
             lastLayoutWidth = availableSize.width
-            invalidateComposerHeight()
+            heightCacheKey = nil
+            invalidateComposerHeight(notifyHeightChange: true, animated: false)
         }
     }
 
-    private func contentDocumentHeight(forWidth width: CGFloat) -> CGFloat {
+    private func makeHeightCacheKey(forWidth width: CGFloat, textView: MacComposerNSTextView) -> HeightCacheKey {
+        let measureWidth = width > 1 ? width : max(contentSize.width, 120)
+        return HeightCacheKey(
+            revision: textRevision,
+            widthHalfPoints: Int((measureWidth * 2).rounded()),
+            font: textView.composerFont,
+            maxLines: max(1, maxLines),
+            verticalInsetHalfPoints: Int((textView.textContainerInset.height * 4).rounded())
+        )
+    }
+
+    private func recomputeHeightsIfNeeded(forWidth width: CGFloat) {
         guard let textView = composerTextView,
               let layoutManager = textView.layoutManager,
               let textContainer = textView.textContainer
-        else {
-            return cachedPreferredHeight
+        else { return }
+
+        let key = makeHeightCacheKey(forWidth: width, textView: textView)
+        if heightCacheKey == key {
+            return
         }
+
         let font = textView.composerFont
         let lineHeight = layoutManager.defaultLineHeight(for: font)
         let verticalInset = textView.textContainerInset.height * 2
         let minHeight = ceil(lineHeight + verticalInset)
+        let maxHeight = ceil(lineHeight * CGFloat(key.maxLines) + verticalInset)
         let measureWidth = width > 1 ? width : max(contentSize.width, 120)
         if abs(textContainer.containerSize.width - measureWidth) > 0.5 {
             textContainer.containerSize = NSSize(width: measureWidth, height: .greatestFiniteMagnitude)
         }
         layoutManager.ensureLayout(for: textContainer)
         let usedHeight = layoutManager.usedRect(for: textContainer).height
-        return max(minHeight, ceil(usedHeight + verticalInset))
+        let docHeight = max(minHeight, ceil(usedHeight + verticalInset))
+        let clamped = min(maxHeight, docHeight)
+
+        heightCacheKey = key
+        cachedDocHeight = docHeight
+        cachedPreferredHeight = clamped
+        heightRecomputeCount &+= 1
+    }
+
+    private func contentDocumentHeight(forWidth width: CGFloat) -> CGFloat {
+        recomputeHeightsIfNeeded(forWidth: width)
+        return cachedDocHeight
     }
 
     func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        guard let textView = composerTextView,
-              let layoutManager = textView.layoutManager
-        else {
-            return cachedPreferredHeight
-        }
-
-        let font = textView.composerFont
-        let lineHeight = layoutManager.defaultLineHeight(for: font)
-        let verticalInset = textView.textContainerInset.height * 2
-        let maxHeight = ceil(lineHeight * CGFloat(max(1, maxLines)) + verticalInset)
-        let docHeight = contentDocumentHeight(forWidth: width)
-        let clamped = min(maxHeight, docHeight)
-        cachedPreferredHeight = clamped
-        return clamped
+        recomputeHeightsIfNeeded(forWidth: width)
+        return cachedPreferredHeight
     }
 
-    func invalidateComposerHeight(force: Bool = false) {
+    func invalidateComposerHeight(
+        force: Bool = false,
+        notifyHeightChange: Bool = false,
+        animated: Bool = false
+    ) {
         let previousHeight = cachedPreferredHeight
+        if force {
+            heightCacheKey = nil
+        }
         let width = contentSize.width > 1 ? contentSize.width : bounds.width
         let nextHeight = preferredHeight(forWidth: width)
-        cachedPreferredHeight = nextHeight
         if force || abs(nextHeight - previousHeight) > 0.5 {
             needsLayout = true
             invalidateIntrinsicContentSize()
         }
+        if notifyHeightChange,
+           let last = lastNotifiedHeight,
+           abs(nextHeight - last) > 0.5
+        {
+            lastNotifiedHeight = nextHeight
+            onHeightChanged?(nextHeight, animated)
+        } else if notifyHeightChange, lastNotifiedHeight == nil {
+            lastNotifiedHeight = nextHeight
+            onHeightChanged?(nextHeight, false)
+        }
+    }
+
+    func resetLastNotifiedHeight() {
+        lastNotifiedHeight = nil
     }
 }
 
@@ -262,10 +325,15 @@ internal final class MacComposerNSTextView: NSTextView {
 
     var onFocusChanged: ((Bool) -> Void)?
     var onMarkedTextChanged: (() -> Void)?
+    var onTextStorageChanged: (() -> Void)?
     var onSubmit: (() -> Void)?
     var onPasteImageData: ((Data) -> Void)?
     var onPasteFileURLs: (([URL]) -> Void)?
     var onPasteLargeText: ((String) -> Void)?
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     /// Guards against quirky third-party IMEs that clear marked text and still
     /// invoke `insertNewline:` within the same `keyDown` event.
@@ -317,6 +385,22 @@ internal final class MacComposerNSTextView: NSTextView {
 
         // Let file and image drag-and-drop pass through to UnifiedComposerView's `.onDrop`.
         unregisterDraggedTypes()
+
+        if let textStorage {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleTextStorageDidProcessEditing(_:)),
+                name: NSTextStorage.didProcessEditingNotification,
+                object: textStorage
+            )
+        }
+    }
+
+    @objc private func handleTextStorageDidProcessEditing(_ notification: Notification) {
+        guard let storage = notification.object as? NSTextStorage,
+              storage.editedMask.contains(.editedCharacters)
+        else { return }
+        onTextStorageChanged?()
     }
 
     func applyComposerTypingAttributes() {
@@ -586,6 +670,8 @@ internal struct MacComposerTextView: NSViewRepresentable {
     let controller: MacComposerEditorController
     let onFocusChanged: (Bool) -> Void
     let onHasLiveTextChanged: (Bool) -> Void
+    var onHeightChanged: ((CGFloat, Bool) -> Void)?
+    var onFlushDraftForConversation: ((UUID, String) -> Void)?
     let onPasteImageData: (Data) -> Void
     let onPasteFileURLs: ([URL]) -> Void
     let onPasteLargeText: (String) -> Void
@@ -605,6 +691,9 @@ internal struct MacComposerTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.maxLines = maxLines
+        scrollView.onHeightChanged = { [weak coordinator = context.coordinator] height, animated in
+            coordinator?.handleHeightChanged(height, animated: animated)
+        }
 
         let textView = MacComposerNSTextView.makeEditor()
         textView.delegate = context.coordinator
@@ -619,6 +708,7 @@ internal struct MacComposerTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         context.coordinator.lastSyncedText = text
         context.coordinator.lastWasEmpty = text.isEmpty
+        context.coordinator.lastHasLiveText = !text.allSatisfy(\.isWhitespace)
         context.coordinator.lastConversationID = conversationID
         context.coordinator.lastRequestedFocus = requestedFocus
         context.coordinator.lastCompact = compact
@@ -629,6 +719,9 @@ internal struct MacComposerTextView: NSViewRepresentable {
         }
         textView.onMarkedTextChanged = { [weak coordinator = context.coordinator] in
             coordinator?.handleMarkedTextChanged()
+        }
+        textView.onTextStorageChanged = { [weak scrollView] in
+            scrollView?.markTextChanged()
         }
         textView.onSubmit = { [weak coordinator = context.coordinator] in
             coordinator?.handleSubmit()
@@ -655,6 +748,10 @@ internal struct MacComposerTextView: NSViewRepresentable {
         controller.attach(scrollView: scrollView, textView: textView, coordinator: context.coordinator)
         scrollView.invalidateComposerHeight(force: true)
 
+        DispatchQueue.main.async { [weak scrollView] in
+            scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: false)
+        }
+
         if requestedFocus {
             DispatchQueue.main.async { [weak scrollView, weak textView] in
                 guard let scrollView, let textView, let window = scrollView.window else { return }
@@ -667,6 +764,22 @@ internal struct MacComposerTextView: NSViewRepresentable {
         return scrollView
     }
 
+    static func dismantleNSView(_ scrollView: MacComposerScrollView, coordinator: Coordinator) {
+        if coordinator.hasPendingSync,
+           let oldID = coordinator.lastConversationID,
+           let liveText = coordinator.textView?.string
+        {
+            coordinator.cancelPendingSync()
+            if let flush = coordinator.parent.onFlushDraftForConversation {
+                DispatchQueue.main.async {
+                    flush(oldID, liveText)
+                }
+            }
+        } else {
+            coordinator.cancelPendingSync()
+        }
+    }
+
     func updateNSView(_ scrollView: MacComposerScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
@@ -674,6 +787,9 @@ internal struct MacComposerTextView: NSViewRepresentable {
         defer { coordinator.isUpdatingNSView = false }
 
         scrollView.maxLines = maxLines
+        scrollView.onHeightChanged = { [weak coordinator] height, animated in
+            coordinator?.handleHeightChanged(height, animated: animated)
+        }
         guard let textView = scrollView.composerTextView else { return }
         controller.attach(scrollView: scrollView, textView: textView, coordinator: coordinator)
 
@@ -683,7 +799,11 @@ internal struct MacComposerTextView: NSViewRepresentable {
             let nextFont = editorFont
             if textView.composerFont != nextFont {
                 textView.composerFont = nextFont
+                scrollView.markTextChanged()
                 scrollView.invalidateComposerHeight(force: true)
+                DispatchQueue.main.async { [weak scrollView] in
+                    scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: false)
+                }
             }
         }
         if coordinator.lastAccentColor != accentColor {
@@ -694,9 +814,23 @@ internal struct MacComposerTextView: NSViewRepresentable {
         textView.pasteLargeTextAsAttachment = pasteLargeTextAsAttachment
         textView.largeTextPasteThreshold = largeTextPasteThreshold
 
-        let conversationChanged = coordinator.lastConversationID != conversationID
+        let previousConversationID = coordinator.lastConversationID
+        let conversationChanged = previousConversationID != conversationID
         if conversationChanged {
+            if coordinator.hasPendingSync, let oldID = previousConversationID {
+                let pendingText = textView.string
+                coordinator.cancelPendingSync()
+                if let flush = onFlushDraftForConversation {
+                    DispatchQueue.main.async {
+                        flush(oldID, pendingText)
+                    }
+                }
+            }
             coordinator.lastConversationID = conversationID
+            scrollView.resetLastNotifiedHeight()
+            DispatchQueue.main.async { [weak scrollView] in
+                scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: false)
+            }
         }
 
         let needsTextSync: Bool
@@ -705,18 +839,13 @@ internal struct MacComposerTextView: NSViewRepresentable {
         } else if text == coordinator.lastSyncedText {
             needsTextSync = false
         } else if text != textView.string {
-            if textView.hasMarkedText() {
-                // Never clobber in-progress IME composition during unrelated SwiftUI updates.
-                // Only sync if `text` genuinely changed externally (e.g. cleared on send or edited).
-                needsTextSync = true
-            } else {
-                needsTextSync = true
-            }
+            needsTextSync = true
         } else {
             needsTextSync = false
         }
 
         if needsTextSync {
+            coordinator.cancelPendingSync()
             coordinator.performProgrammaticUpdate {
                 if text.isEmpty {
                     textView.clearAllTextAndIME()
@@ -734,7 +863,13 @@ internal struct MacComposerTextView: NSViewRepresentable {
                 }
             }
             coordinator.lastWasEmpty = text.isEmpty
+            coordinator.lastHasLiveText = !text.allSatisfy(\.isWhitespace)
+            scrollView.markTextChanged()
             scrollView.invalidateComposerHeight(force: true)
+            let animateHeight = !conversationChanged
+            DispatchQueue.main.async { [weak scrollView] in
+                scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: animateHeight)
+            }
         }
         coordinator.lastSyncedText = text
 
@@ -788,17 +923,22 @@ internal struct MacComposerTextView: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
+        static let syncDebounceNanoseconds: UInt64 = 220_000_000
+
         var parent: MacComposerTextView
         weak var scrollView: MacComposerScrollView?
         weak var textView: MacComposerNSTextView?
 
         var lastSyncedText: String = ""
         var lastWasEmpty: Bool = true
+        var lastHasLiveText: Bool = false
         var lastConversationID: UUID?
         var lastRequestedFocus: Bool = false
         var lastCompact: Bool?
         var lastAccentColor: Color?
         var isUpdatingNSView = false
+        private(set) var hasPendingSync = false
+        private var pendingSyncTask: Task<Void, Never>?
         private var isProgrammaticUpdate = false
 
         init(parent: MacComposerTextView) {
@@ -812,35 +952,94 @@ internal struct MacComposerTextView: NSViewRepresentable {
             work()
         }
 
+        func cancelPendingSync() {
+            pendingSyncTask?.cancel()
+            pendingSyncTask = nil
+            hasPendingSync = false
+        }
+
+        func markTextSynchronized(_ text: String) {
+            cancelPendingSync()
+            lastSyncedText = text
+            lastWasEmpty = text.isEmpty
+            lastHasLiveText = !text.allSatisfy(\.isWhitespace)
+        }
+
+        func markTextCleared() {
+            cancelPendingSync()
+            lastSyncedText = ""
+            lastWasEmpty = true
+            lastHasLiveText = false
+        }
+
+        func flushPendingSync() {
+            guard hasPendingSync, let textView else {
+                cancelPendingSync()
+                return
+            }
+            cancelPendingSync()
+            let current = textView.string
+            lastSyncedText = current
+            if let flush = parent.onFlushDraftForConversation, let cid = lastConversationID {
+                flush(cid, current)
+            }
+            if parent.text != current {
+                parent.text = current
+            }
+        }
+
+        private func scheduleCoalescedSync() {
+            hasPendingSync = true
+            pendingSyncTask?.cancel()
+            let delay = Self.syncDebounceNanoseconds
+            pendingSyncTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.flushPendingSync()
+            }
+        }
+
+        func handleHeightChanged(_ height: CGFloat, animated: Bool) {
+            parent.onHeightChanged?(height, animated)
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isProgrammaticUpdate, !isUpdatingNSView,
                   let textView = notification.object as? MacComposerNSTextView
             else { return }
 
             let current = textView.string
-            lastSyncedText = current
-            if parent.text != current {
-                parent.text = current
-            }
             let hasLive = !current.allSatisfy(\.isWhitespace)
-            parent.onHasLiveTextChanged(hasLive)
+            if hasLive != lastHasLiveText {
+                lastHasLiveText = hasLive
+                parent.onHasLiveTextChanged(hasLive)
+            }
             let isEmptyNow = current.isEmpty
             if isEmptyNow != lastWasEmpty {
                 lastWasEmpty = isEmptyNow
                 textView.needsDisplay = true
             }
-            scrollView?.invalidateComposerHeight()
+            scrollView?.markTextChanged()
+            scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: true)
+            scheduleCoalescedSync()
         }
 
         func handleMarkedTextChanged() {
             guard !isProgrammaticUpdate, !isUpdatingNSView, let textView else { return }
             let current = textView.string
             let hasLive = !current.allSatisfy(\.isWhitespace)
-            parent.onHasLiveTextChanged(hasLive)
-            scrollView?.invalidateComposerHeight()
+            if hasLive != lastHasLiveText {
+                lastHasLiveText = hasLive
+                parent.onHasLiveTextChanged(hasLive)
+            }
+            scrollView?.markTextChanged()
+            scrollView?.invalidateComposerHeight(notifyHeightChange: true, animated: true)
         }
 
         func handleFocusChanged(_ focused: Bool) {
+            if !focused {
+                flushPendingSync()
+            }
             // Defer state propagation to avoid mutating SwiftUI state during view updates.
             DispatchQueue.main.async { [weak self] in
                 guard let self, let textView = self.textView else { return }

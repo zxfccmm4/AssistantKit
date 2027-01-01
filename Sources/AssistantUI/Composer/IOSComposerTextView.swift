@@ -26,9 +26,11 @@ import UniformTypeIdentifiers
 @MainActor
 internal final class IOSComposerEditorController {
     private weak var textView: IOSComposerUITextView?
+    private weak var coordinator: IOSComposerTextView.Coordinator?
 
-    func attach(textView: IOSComposerUITextView) {
+    func attach(textView: IOSComposerUITextView, coordinator: IOSComposerTextView.Coordinator) {
         self.textView = textView
+        self.coordinator = coordinator
     }
 
     var hasLiveNonWhitespaceText: Bool {
@@ -44,23 +46,46 @@ internal final class IOSComposerEditorController {
         textView?.cancelPendingFocusAndResign()
     }
 
+    func flushPendingSync() {
+        coordinator?.flushPendingSync()
+    }
+
     func commitAndReadText() -> String? {
         guard let textView else { return nil }
-        textView.unmarkText()
-        return textView.text
+        if textView.markedTextRange != nil {
+            textView.unmarkText()
+        }
+        let current = textView.text ?? ""
+        coordinator?.markTextSynchronized(current)
+        return current
     }
 
     func clearText() {
         guard let textView else { return }
-        textView.unmarkText()
+        coordinator?.cancelPendingSync()
+        if textView.markedTextRange != nil {
+            textView.unmarkText()
+        }
         textView.text = ""
-        textView.lastMeasuredHeight = 0
+        textView.markTextChanged()
         textView.updatePlaceholderVisibility()
-        textView.invalidateIntrinsicContentSize()
+        textView.invalidateHeightIfNeeded(maxLines: coordinator?.parent.maxLines ?? 7, notifyHeightChange: true, animated: true)
+        coordinator?.markTextCleared()
     }
 }
 
 internal final class IOSComposerUITextView: UITextView {
+    private struct HeightCacheKey: Equatable {
+        let revision: UInt64
+        let widthHalfPoints: Int
+        let font: UIFont?
+        let topInsetHalfPoints: Int
+        let leftInsetHalfPoints: Int
+        let bottomInsetHalfPoints: Int
+        let rightInsetHalfPoints: Int
+        let maxLines: Int
+    }
+
     let placeholderLabel = UILabel()
     var pendingAutoFocus = false
     var pasteLargeTextAsAttachment = true
@@ -68,9 +93,13 @@ internal final class IOSComposerUITextView: UITextView {
     var onPasteImageData: ((Data) -> Void)?
     var onPasteLargeText: ((String) -> Void)?
     var onCommandReturn: (() -> Void)?
+    var onHeightChanged: ((CGFloat, Bool) -> Void)?
 
     private var focusAttemptGeneration = 0
+    private var textRevision: UInt64 = 0
+    private var heightCacheKey: HeightCacheKey?
     var lastMeasuredHeight: CGFloat = 0
+    private var lastNotifiedHeight: CGFloat?
     private var placeholderLeadingConstraint: NSLayoutConstraint?
     private var placeholderTrailingConstraint: NSLayoutConstraint?
     private var placeholderTopConstraint: NSLayoutConstraint?
@@ -95,6 +124,10 @@ internal final class IOSComposerUITextView: UITextView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     private func configure() {
         backgroundColor = .clear
         isOpaque = false
@@ -108,6 +141,13 @@ internal final class IOSComposerUITextView: UITextView {
         showsHorizontalScrollIndicator = false
         adjustsFontForContentSizeCategory = true
         keyboardDismissMode = .interactive
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTextStorageDidProcessEditing(_:)),
+            name: NSTextStorage.didProcessEditingNotification,
+            object: textStorage
+        )
 
         // Higher-contrast placeholder so it stays legible over translucent
         // iOS 26 Liquid Glass sheets and composers.
@@ -136,12 +176,29 @@ internal final class IOSComposerUITextView: UITextView {
         NSLayoutConstraint.activate([leading, trailing, top])
     }
 
+    @objc private func handleTextStorageDidProcessEditing(_ notification: Notification) {
+        guard let storage = notification.object as? NSTextStorage,
+              storage.editedMask.contains(.editedCharacters)
+        else { return }
+        markTextChanged()
+    }
+
+    func markTextChanged() {
+        textRevision &+= 1
+        heightCacheKey = nil
+    }
+
+    func resetLastNotifiedHeight() {
+        lastNotifiedHeight = nil
+    }
+
     func applyContentInsets(_ insets: UIEdgeInsets) {
         guard textContainerInset != insets else { return }
         textContainerInset = insets
         placeholderLeadingConstraint?.constant = insets.left
         placeholderTrailingConstraint?.constant = -insets.right
         placeholderTopConstraint?.constant = insets.top
+        heightCacheKey = nil
         lastMeasuredHeight = 0
         invalidateIntrinsicContentSize()
     }
@@ -154,23 +211,56 @@ internal final class IOSComposerUITextView: UITextView {
     }
 
     func measuredHeight(forWidth width: CGFloat, maxLines: Int) -> CGFloat {
-        let lineHeight = font?.lineHeight ?? 20
+        let safeWidth = max(120, width)
+        let safeMaxLines = max(1, maxLines)
         let insets = textContainerInset
+        let key = HeightCacheKey(
+            revision: textRevision,
+            widthHalfPoints: Int((safeWidth * 2).rounded()),
+            font: font,
+            topInsetHalfPoints: Int((insets.top * 2).rounded()),
+            leftInsetHalfPoints: Int((insets.left * 2).rounded()),
+            bottomInsetHalfPoints: Int((insets.bottom * 2).rounded()),
+            rightInsetHalfPoints: Int((insets.right * 2).rounded()),
+            maxLines: safeMaxLines
+        )
+        if heightCacheKey == key {
+            return lastMeasuredHeight
+        }
+        let lineHeight = font?.lineHeight ?? 20
         let minHeight = ceil(lineHeight + insets.top + insets.bottom)
-        let maxHeight = ceil(lineHeight * CGFloat(max(1, maxLines)) + insets.top + insets.bottom)
-        let fitting = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        return min(maxHeight, max(minHeight, ceil(fitting)))
+        let maxHeight = ceil(lineHeight * CGFloat(safeMaxLines) + insets.top + insets.bottom)
+        let fitting = sizeThatFits(CGSize(width: safeWidth, height: .greatestFiniteMagnitude)).height
+        let clamped = min(maxHeight, max(minHeight, ceil(fitting)))
+        heightCacheKey = key
+        lastMeasuredHeight = clamped
+        return clamped
     }
 
-    func invalidateHeightIfNeeded(maxLines: Int) {
+    func invalidateHeightIfNeeded(
+        maxLines: Int,
+        notifyHeightChange: Bool = false,
+        animated: Bool = false
+    ) {
         guard bounds.width > 1 else {
             invalidateIntrinsicContentSize()
             return
         }
+        let previous = lastMeasuredHeight
         let next = measuredHeight(forWidth: bounds.width, maxLines: maxLines)
-        if abs(next - lastMeasuredHeight) > 0.5 {
-            lastMeasuredHeight = next
+        if abs(next - previous) > 0.5 {
             invalidateIntrinsicContentSize()
+        }
+        if notifyHeightChange {
+            if let last = lastNotifiedHeight {
+                if abs(next - last) > 0.5 {
+                    lastNotifiedHeight = next
+                    onHeightChanged?(next, animated)
+                }
+            } else {
+                lastNotifiedHeight = next
+                onHeightChanged?(next, false)
+            }
         }
     }
 
@@ -279,12 +369,16 @@ internal struct IOSComposerTextView: UIViewRepresentable {
     let hasAttachments: Bool
     let maxLines: Int
     let accentColor: Color
+    let conversationID: UUID
     let focusRequestToken: Int
     let autoFocusOnAppear: Bool
     let pasteLargeTextAsAttachment: Bool
     let largeTextPasteThreshold: Int
     let controller: IOSComposerEditorController
     let onFocusChanged: (Bool) -> Void
+    var onHasLiveTextChanged: ((Bool) -> Void)?
+    var onHeightChanged: ((CGFloat, Bool) -> Void)?
+    var onFlushDraftForConversation: ((UUID, String) -> Void)?
     let onPasteImageData: (Data) -> Void
     let onPasteLargeText: (String) -> Void
     let onSubmit: () -> Void
@@ -309,6 +403,7 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         tv.placeholderLabel.text = placeholder
         tv.applyContentInsets(desiredInsets)
         tv.text = text
+        tv.markTextChanged()
         tv.updatePlaceholderVisibility()
         tv.delegate = context.coordinator
         tv.pasteLargeTextAsAttachment = pasteLargeTextAsAttachment
@@ -316,33 +411,67 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         tv.onPasteImageData = onPasteImageData
         tv.onPasteLargeText = onPasteLargeText
         tv.onCommandReturn = onSubmit
+        tv.onHeightChanged = { [weak coordinator = context.coordinator] height, animated in
+            coordinator?.handleHeightChanged(height, animated: animated)
+        }
         tv.pendingAutoFocus = autoFocusOnAppear
 
-        controller.attach(textView: tv)
+        context.coordinator.textView = tv
+        controller.attach(textView: tv, coordinator: context.coordinator)
         context.coordinator.lastFocusRequestToken = focusRequestToken
+        context.coordinator.lastConversationID = conversationID
         context.coordinator.lastSyncedText = text
+        context.coordinator.lastHasLiveText = !text.allSatisfy(\.isWhitespace)
         context.coordinator.lastCompact = compact
         context.coordinator.lastAccentColor = accentColor
+
+        DispatchQueue.main.async { [weak tv, maxLines] in
+            tv?.invalidateHeightIfNeeded(maxLines: maxLines, notifyHeightChange: true, animated: false)
+        }
         return tv
+    }
+
+    static func dismantleUIView(_ uiView: IOSComposerUITextView, coordinator: Coordinator) {
+        if coordinator.hasPendingSync, let oldID = coordinator.lastConversationID {
+            let liveText = uiView.text ?? ""
+            coordinator.cancelPendingSync()
+            if let flush = coordinator.parent.onFlushDraftForConversation {
+                DispatchQueue.main.async {
+                    flush(oldID, liveText)
+                }
+            }
+        } else {
+            coordinator.cancelPendingSync()
+        }
     }
 
     func updateUIView(_ uiView: IOSComposerUITextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        coordinator.textView = uiView
+        controller.attach(textView: uiView, coordinator: coordinator)
+        var shouldPrimeHeight = false
+        var shouldAnimateHeight = false
+
         if coordinator.lastCompact != compact {
             coordinator.lastCompact = compact
             let font = UIFont.preferredFont(forTextStyle: compact ? .subheadline : .body)
             if uiView.font != font {
                 uiView.font = font
                 uiView.placeholderLabel.font = font
-                uiView.lastMeasuredHeight = 0
+                uiView.markTextChanged()
                 uiView.invalidateIntrinsicContentSize()
+                shouldPrimeHeight = true
             }
         }
         if uiView.placeholderLabel.text != placeholder {
             uiView.placeholderLabel.text = placeholder
         }
+        let prevInsets = uiView.textContainerInset
         uiView.applyContentInsets(desiredInsets)
+        if prevInsets != desiredInsets {
+            shouldPrimeHeight = true
+        }
         if coordinator.lastAccentColor != accentColor {
             coordinator.lastAccentColor = accentColor
             uiView.tintColor = UIColor(accentColor)
@@ -352,16 +481,59 @@ internal struct IOSComposerTextView: UIViewRepresentable {
         uiView.onPasteImageData = onPasteImageData
         uiView.onPasteLargeText = onPasteLargeText
         uiView.onCommandReturn = onSubmit
+        uiView.onHeightChanged = { [weak coordinator] height, animated in
+            coordinator?.handleHeightChanged(height, animated: animated)
+        }
 
-        // Never overwrite active IME marked text from SwiftUI binding updates.
-        if text != coordinator.lastSyncedText {
-            if uiView.markedTextRange == nil, uiView.text != text {
-                uiView.text = text
-                uiView.updatePlaceholderVisibility()
-                uiView.lastMeasuredHeight = 0
-                uiView.invalidateIntrinsicContentSize()
+        let previousConversationID = coordinator.lastConversationID
+        let conversationChanged = previousConversationID != conversationID
+        if conversationChanged {
+            if coordinator.hasPendingSync, let oldID = previousConversationID {
+                let pendingText = uiView.text ?? ""
+                coordinator.cancelPendingSync()
+                if let flush = onFlushDraftForConversation {
+                    DispatchQueue.main.async {
+                        flush(oldID, pendingText)
+                    }
+                }
             }
+            coordinator.lastConversationID = conversationID
+            uiView.resetLastNotifiedHeight()
+            shouldPrimeHeight = true
+        }
+
+        // Never overwrite active IME marked text during unrelated SwiftUI updates.
+        let needsTextSync: Bool
+        if conversationChanged {
+            needsTextSync = uiView.markedTextRange != nil || (uiView.text ?? "") != text
+        } else if text == coordinator.lastSyncedText {
+            needsTextSync = false
+        } else {
+            needsTextSync = uiView.markedTextRange == nil && (uiView.text ?? "") != text
+        }
+
+        if needsTextSync {
+            coordinator.cancelPendingSync()
+            if uiView.markedTextRange != nil {
+                uiView.unmarkText()
+            }
+            uiView.text = text
+            uiView.markTextChanged()
+            uiView.updatePlaceholderVisibility()
+            uiView.invalidateIntrinsicContentSize()
+            coordinator.lastHasLiveText = !text.allSatisfy(\.isWhitespace)
+            shouldPrimeHeight = true
+            shouldAnimateHeight = !conversationChanged
+        }
+        if conversationChanged || text != coordinator.lastSyncedText {
             coordinator.lastSyncedText = text
+        }
+
+        if shouldPrimeHeight {
+            let animate = shouldAnimateHeight
+            DispatchQueue.main.async { [weak uiView, maxLines] in
+                uiView?.invalidateHeightIfNeeded(maxLines: maxLines, notifyHeightChange: true, animated: animate)
+            }
         }
 
         if coordinator.lastFocusRequestToken != focusRequestToken {
@@ -377,20 +549,75 @@ internal struct IOSComposerTextView: UIViewRepresentable {
     ) -> CGSize? {
         let width = max(120, proposal.width ?? uiView.bounds.width)
         let clamped = uiView.measuredHeight(forWidth: width, maxLines: maxLines)
-        uiView.lastMeasuredHeight = clamped
         return CGSize(width: width, height: clamped)
     }
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
+        static let syncDebounceNanoseconds: UInt64 = 220_000_000
+
         var parent: IOSComposerTextView
+        weak var textView: IOSComposerUITextView?
         var lastFocusRequestToken = 0
+        var lastConversationID: UUID?
         var lastSyncedText = ""
+        var lastHasLiveText = false
         var lastCompact: Bool?
         var lastAccentColor: Color?
+        private(set) var hasPendingSync = false
+        private var pendingSyncTask: Task<Void, Never>?
 
         init(parent: IOSComposerTextView) {
             self.parent = parent
+        }
+
+        func cancelPendingSync() {
+            pendingSyncTask?.cancel()
+            pendingSyncTask = nil
+            hasPendingSync = false
+        }
+
+        func markTextSynchronized(_ text: String) {
+            cancelPendingSync()
+            lastSyncedText = text
+            lastHasLiveText = !text.allSatisfy(\.isWhitespace)
+        }
+
+        func markTextCleared() {
+            cancelPendingSync()
+            lastSyncedText = ""
+            lastHasLiveText = false
+        }
+
+        func flushPendingSync() {
+            guard hasPendingSync, let textView else {
+                cancelPendingSync()
+                return
+            }
+            cancelPendingSync()
+            let current = textView.text ?? ""
+            lastSyncedText = current
+            if let flush = parent.onFlushDraftForConversation, let cid = lastConversationID {
+                flush(cid, current)
+            }
+            if parent.text != current {
+                parent.text = current
+            }
+        }
+
+        private func scheduleCoalescedSync() {
+            hasPendingSync = true
+            pendingSyncTask?.cancel()
+            let delay = Self.syncDebounceNanoseconds
+            pendingSyncTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.flushPendingSync()
+            }
+        }
+
+        func handleHeightChanged(_ height: CGFloat, animated: Bool) {
+            parent.onHeightChanged?(height, animated)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -403,6 +630,7 @@ internal struct IOSComposerTextView: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             (textView as? IOSComposerUITextView)?.updatePlaceholderVisibility()
+            flushPendingSync()
             let callback = parent.onFocusChanged
             DispatchQueue.main.async {
                 callback(false)
@@ -413,11 +641,17 @@ internal struct IOSComposerTextView: UIViewRepresentable {
             let composer = textView as? IOSComposerUITextView
             composer?.updatePlaceholderVisibility()
             let current = textView.text ?? ""
-            lastSyncedText = current
-            if parent.text != current {
-                parent.text = current
+            let hasLive = !current.allSatisfy(\.isWhitespace)
+            if hasLive != lastHasLiveText {
+                lastHasLiveText = hasLive
+                parent.onHasLiveTextChanged?(hasLive)
             }
-            composer?.invalidateHeightIfNeeded(maxLines: parent.maxLines)
+            composer?.invalidateHeightIfNeeded(
+                maxLines: parent.maxLines,
+                notifyHeightChange: true,
+                animated: true
+            )
+            scheduleCoalescedSync()
         }
     }
 }
