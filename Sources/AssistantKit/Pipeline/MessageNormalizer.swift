@@ -9,11 +9,22 @@
 import Foundation
 
 public nonisolated enum ConversationContextBuilder {
+    /// Upper cap on the automatic rolling compaction trigger (`min(80%, 400_000)`).
+    public static let maxAutoCompactionThresholdTokens = 400_000
+    public static let autoCompactionBudgetRatio = 0.80
+
+    /// Computes the token threshold at which automatic in-place compaction should trigger.
+    public static func autoCompactionThreshold(for tokenBudget: Int) -> Int {
+        let effectiveBudget = max(4_000, tokenBudget)
+        return min(Int(Double(effectiveBudget) * autoCompactionBudgetRatio), maxAutoCompactionThresholdTokens)
+    }
+
     public struct PreparedContext: Sendable {
         public let systemPrompt: String
         public let turns: [LLMConversationTurn]
         public let didPrune: Bool
         public let didCompact: Bool
+        public let exceedsBudget: Bool
         public let estimatedTokens: Int
         public let tokenBudget: Int
         /// Updated memoized 70% trim anchors keyed by `(modelKey, tokenBudget)`.
@@ -30,6 +41,7 @@ public nonisolated enum ConversationContextBuilder {
             turns: [LLMConversationTurn],
             didPrune: Bool,
             didCompact: Bool,
+            exceedsBudget: Bool = false,
             estimatedTokens: Int,
             tokenBudget: Int,
             updatedTrimAnchors: [AssistantPromptTrimAnchor] = [],
@@ -41,6 +53,7 @@ public nonisolated enum ConversationContextBuilder {
             self.turns = turns
             self.didPrune = didPrune
             self.didCompact = didCompact
+            self.exceedsBudget = exceedsBudget
             self.estimatedTokens = estimatedTokens
             self.tokenBudget = tokenBudget
             self.updatedTrimAnchors = updatedTrimAnchors
@@ -102,7 +115,8 @@ public nonisolated enum ConversationContextBuilder {
         compactedUpToMessageID: UUID? = nil,
         includeUserMessageTimestamps: Bool = true,
         modelKey: String? = nil,
-        existingTrimAnchors: [AssistantPromptTrimAnchor] = []
+        existingTrimAnchors: [AssistantPromptTrimAnchor] = [],
+        allowHistoryPruning: Bool = true
     ) -> PreparedContext {
         let effectiveBudget = max(4_000, tokenBudget)
 
@@ -132,7 +146,8 @@ public nonisolated enum ConversationContextBuilder {
         // Reuse a previously memoized 70% trim anchor for `(modelKey, effectiveBudget)` when
         // its cut point still exists and the evicted prefix hash is unchanged.
         var nextAnchors = existingTrimAnchors
-        if let modelKey, !modelKey.isEmpty,
+        if allowHistoryPruning,
+           let modelKey, !modelKey.isEmpty,
            let anchor = existingTrimAnchors.first(where: { $0.modelKey == modelKey && $0.tokenBudget == effectiveBudget }),
            let cutIdx = activeMessages.firstIndex(where: { $0.id == anchor.firstKeptMessageID }),
            cutIdx > 0
@@ -262,12 +277,13 @@ public nonisolated enum ConversationContextBuilder {
             }
         }
 
-        guard normalizedTurns.count > 1 else {
+        guard allowHistoryPruning, normalizedTurns.count > 1 else {
             return PreparedContext(
                 systemPrompt: effectiveSystemPrompt,
                 turns: normalizedTurns,
                 didPrune: false,
                 didCompact: didCompact,
+                exceedsBudget: currentTotal > effectiveBudget,
                 estimatedTokens: currentTotal,
                 tokenBudget: effectiveBudget,
                 updatedTrimAnchors: nextAnchors,
@@ -304,6 +320,7 @@ public nonisolated enum ConversationContextBuilder {
                 turns: normalizedTurns,
                 didPrune: false,
                 didCompact: didCompact,
+                exceedsBudget: currentTotal > effectiveBudget,
                 estimatedTokens: currentTotal,
                 tokenBudget: effectiveBudget,
                 updatedTrimAnchors: nextAnchors,

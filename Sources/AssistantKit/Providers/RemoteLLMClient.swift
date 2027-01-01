@@ -18,6 +18,7 @@ public nonisolated enum RemoteLLMError: LocalizedError, Sendable {
     case missingAPIKey(String)
     case missingModel
     case endpointOriginMismatch(providerName: String, boundOrigin: String, currentOrigin: String)
+    case contextLengthExceeded(estimatedTokens: Int, budget: Int)
     case invalidResponse
     case httpError(statusCode: Int, message: String)
     case decodingError(String)
@@ -33,6 +34,11 @@ public nonisolated enum RemoteLLMError: LocalizedError, Sendable {
         case let .endpointOriginMismatch(providerName, boundOrigin, currentOrigin):
             return String(
                 localized: "Blocked sending saved API key for \(providerName): endpoint changed from \(boundOrigin) to \(currentOrigin). Re-confirm the key in AI Providers.",
+                bundle: .module
+            )
+        case let .contextLengthExceeded(estimatedTokens, budget):
+            return String(
+                localized: "This conversation (about \(estimatedTokens) tokens) exceeds the context limit (\(budget) tokens). Compact earlier context or start a new conversation.",
                 bundle: .module
             )
         case .invalidResponse:

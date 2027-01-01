@@ -487,4 +487,40 @@ final class FlowDown6FeatureTests: XCTestCase {
         XCTAssertEqual(expanded.count, 12)
         XCTAssertFalse(expanded.contains(where: { $0.lastPathComponent.hasPrefix(".") }))
     }
+
+    // MARK: - min(80%, 400k) Auto-Compaction Threshold & Explicit Overflow Error
+
+    func testAutoCompactionThresholdAndExplicitOverflowWithoutSilentPruning() {
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 64_000), 51_200)
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 128_000), 102_400)
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 200_000), 160_000)
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 400_000), 320_000)
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 1_000_000), 400_000)
+        XCTAssertEqual(ConversationContextBuilder.autoCompactionThreshold(for: 2_000_000), 400_000)
+
+        var messages: [AssistantChatMessage] = []
+        for idx in 0 ..< 16 {
+            messages.append(AssistantChatMessage(role: .user, text: "User \(idx): " + String(repeating: "x", count: 900)))
+            messages.append(AssistantChatMessage(role: .assistant, text: "Assistant \(idx): " + String(repeating: "y", count: 900)))
+        }
+        messages.append(AssistantChatMessage(role: .user, text: "Final question"))
+
+        let strict = ConversationContextBuilder.build(
+            messages: messages,
+            baseSystemPrompt: "System",
+            tools: [],
+            tokenBudget: 4_000,
+            allowHistoryPruning: false
+        )
+        XCTAssertFalse(strict.didPrune, "Non-pruning build must never silently drop earlier messages")
+        XCTAssertTrue(strict.exceedsBudget)
+        XCTAssertGreaterThan(strict.estimatedTokens, strict.tokenBudget)
+        XCTAssertEqual(strict.turns.count, messages.count)
+
+        let err = RemoteLLMError.contextLengthExceeded(estimatedTokens: strict.estimatedTokens, budget: 4_000)
+        let desc = err.localizedDescription
+        let digitsOnly = desc.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "\u{00a0}", with: "").replacingOccurrences(of: "\u{202f}", with: "")
+        XCTAssertTrue(digitsOnly.contains("\(strict.estimatedTokens)"), "Expected \(strict.estimatedTokens) in: \(desc)")
+        XCTAssertTrue(digitsOnly.contains("4000"), "Expected 4000 in: \(desc)")
+    }
 }

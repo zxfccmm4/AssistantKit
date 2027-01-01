@@ -139,13 +139,15 @@ extension AssistantSession {
                         compactedSummary: initialSummary,
                         compactedUpToMessageID: initialBoundary,
                         modelKey: trimModelKey,
-                        existingTrimAnchors: existingAnchors
+                        existingTrimAnchors: existingAnchors,
+                        allowHistoryPruning: false
                     )
                 }.value
 
+                let compactThreshold = ConversationContextBuilder.autoCompactionThreshold(for: budget)
                 if !hasAutoCompactedThisTurn,
                    manager.autoCompactContextEnabled,
-                   prepared.estimatedTokens >= Int(Double(budget) * 0.80) || prepared.didPrune
+                   prepared.estimatedTokens >= compactThreshold || prepared.exceedsBudget
                 {
                     hasAutoCompactedThisTurn = true
                     if await compactHistoryInPlace(config: config, apiKey: apiKey, announceNotice: true) {
@@ -163,7 +165,8 @@ extension AssistantSession {
                                 compactedSummary: updatedSummary,
                                 compactedUpToMessageID: updatedBoundary,
                                 modelKey: trimModelKey,
-                                existingTrimAnchors: updatedAnchors
+                                existingTrimAnchors: updatedAnchors,
+                                allowHistoryPruning: false
                             )
                         }.value
                     }
@@ -171,6 +174,13 @@ extension AssistantSession {
 
                 didPruneContext = prepared.didPrune
                 lastEstimatedTokens = prepared.estimatedTokens
+
+                if prepared.exceedsBudget {
+                    throw RemoteLLMError.contextLengthExceeded(
+                        estimatedTokens: prepared.estimatedTokens,
+                        budget: budget
+                    )
+                }
 
                 if prepared.updatedTrimAnchors != (convMeta?.promptTrimAnchors ?? []) {
                     let savedAnchors = prepared.updatedTrimAnchors
@@ -334,9 +344,16 @@ extension AssistantSession {
                             tools: [],
                             tokenBudget: budget,
                             compactedSummary: wrapSummary,
-                            compactedUpToMessageID: wrapBoundary
+                            compactedUpToMessageID: wrapBoundary,
+                            allowHistoryPruning: false
                         )
                     }.value
+                    if wrapPrepared.exceedsBudget {
+                        throw RemoteLLMError.contextLengthExceeded(
+                            estimatedTokens: wrapPrepared.estimatedTokens,
+                            budget: budget
+                        )
+                    }
                     let wrapCaps = manager.activeModelCapabilities(for: conversationID)
                     let wrapTurns = Self.filterTurns(wrapPrepared.turns, for: wrapCaps)
                     if let summaryTurn = try? await streamCompletionWithRetry(

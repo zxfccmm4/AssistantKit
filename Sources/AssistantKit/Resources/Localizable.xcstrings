@@ -4933,6 +4933,40 @@
         }
       }
     },
+    "This conversation (about %lld tokens) exceeds the context limit (%lld tokens). Compact earlier context or start a new conversation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation (about %lld tokens) exceeds the context limit (%lld tokens). Compact earlier context or start a new conversation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前对话（约 %lld tokens）已超过上下文上限（%lld tokens）。请先压缩较早上下文或新建对话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前對話（約 %lld tokens）已超過上下文上限（%lld tokens）。請先壓縮較早上下文或新增對話。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話（約 %lld tokens）はコンテキスト上限（%lld tokens）を超えています。以前のコンテキストを圧縮するか、新しい会話を開始してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 대화(약 %lld tokens)가 컨텍스트 한도(%lld tokens)를 초과했습니다. 이전 컨텍스트를 압축하거나 새 대화를 시작하세요."
+          }
+        }
+      }
+    },
     "This device does not support Apple Intelligence Private Cloud Compute.": {
       "localizations": {
         "en": {
