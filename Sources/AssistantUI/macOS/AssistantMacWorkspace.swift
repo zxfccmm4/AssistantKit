@@ -177,24 +177,34 @@ public struct AssistantMacWelcomeView<SubtitleContent: View>: View {
                     }
 
                     if let onTapModel {
+                        let model = assistant.activeModelLabel()
                         Button(action: onTapModel) {
                             HStack(spacing: 6) {
-                                AIProviderInlineIcon(
-                                    selection: activeSelection,
-                                    providerStore: assistant.providerStore,
-                                    size: 13
-                                )
-                                let model = assistant.activeModelLabel()
+                                if assistant.isReadyToChat && !model.isEmpty {
+                                    AIModelVendorAvatar(vendor: AIModelVendor.detect(for: model), size: 13)
+                                } else {
+                                    AIProviderInlineIcon(
+                                        selection: activeSelection,
+                                        providerStore: assistant.providerStore,
+                                        size: 13
+                                    )
+                                }
                                 Text(model.isEmpty ? assistant.activeProviderLabel : model)
                                     .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.primary.opacity(0.85))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8.5, weight: .semibold))
                                     .foregroundStyle(.tertiary)
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background(AssistantCardBackground(radius: 999))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .assistantGlassCapsule(
+                                tint: nil,
+                                interactive: true,
+                                fallback: Color.primary.opacity(0.06),
+                                strokeColor: Color.primary.opacity(0.10),
+                                strokeWidth: 0.7
+                            )
                         }
                         .buttonStyle(.plain)
                         .assistantRise(2)
@@ -335,10 +345,13 @@ private struct AssistantMacQuickPromptCard: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(AssistantCardBackground(radius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(isHovered ? tint.opacity(0.42) : Color.clear, lineWidth: 1)
+            .assistantGlassRoundedRect(
+                cornerRadius: 14,
+                tint: isHovered ? tint.opacity(0.08) : nil,
+                interactive: true,
+                fallback: Color.primary.opacity(0.045),
+                strokeColor: isHovered ? tint.opacity(0.42) : Color.primary.opacity(0.09),
+                strokeWidth: isHovered ? 1.0 : 0.7
             )
             .offset(y: isHovered ? -1.5 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -371,15 +384,14 @@ private struct AssistantMacQuickSkillChip: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(AssistantCardBackground(radius: 999))
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isHovered ? theme.accentColor.opacity(0.4) : Color.clear,
-                        lineWidth: 0.8
-                    )
+            .assistantGlassCapsule(
+                tint: isHovered ? theme.accentColor.opacity(0.14) : nil,
+                interactive: true,
+                fallback: Color.primary.opacity(0.05),
+                strokeColor: isHovered ? theme.accentColor.opacity(0.40) : Color.primary.opacity(0.09),
+                strokeWidth: 0.75
             )
             .contentShape(Capsule())
         }
@@ -564,120 +576,158 @@ public struct AssistantMacView<
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            MacHistoryToggleButton(
-                assistant: assistant,
-                showSidebar: $showSidebar
-            )
-            MacProviderModelPill(
-                assistant: assistant,
-                showModelPopover: $showModelPopover,
-                onOpenProvidersSheet: { showProvidersSheet = true }
-            )
-            scopeToolbarContent()
+            AssistantGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    MacHistoryToggleButton(
+                        assistant: assistant,
+                        showSidebar: $showSidebar
+                    )
+                    MacProviderModelPill(
+                        assistant: assistant,
+                        showModelPopover: $showModelPopover,
+                        onOpenProvidersSheet: { showProvidersSheet = true }
+                    )
+                    scopeToolbarContent()
+                }
+            }
 
             Spacer(minLength: 8)
 
-            MacContextUsageButton(
-                assistant: assistant,
-                showContextPopover: $showContextPopover
-            )
-
-            Button {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
-                    assistant.inlineActivityStepsEnabled.toggle()
-                }
-            } label: {
-                Image(systemName: "terminal")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(assistant.inlineActivityStepsEnabled ? theme.accentColor : .secondary)
-                    .frame(width: 26, height: 24)
-                    .background(
-                        assistant.inlineActivityStepsEnabled ? theme.accentFill : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            AssistantGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    MacContextUsageButton(
+                        assistant: assistant,
+                        showContextPopover: $showContextPopover
                     )
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "Show Activity Steps Inline", bundle: .module))
 
-            Button {
-                showSkillsSheet = true
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: assistant.pinnedSkillIDs.isEmpty ? "wand.and.stars" : "wand.and.stars.inverse")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(assistant.pinnedSkillIDs.isEmpty ? .secondary : theme.accentColor)
-                        .frame(width: 26, height: 24)
-                    if !assistant.pinnedSkillIDs.isEmpty {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                            .offset(x: -1, y: 1)
+                    Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
+                            assistant.inlineActivityStepsEnabled.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(assistant.inlineActivityStepsEnabled ? theme.accentColor : .primary.opacity(0.84))
+                            .frame(width: 28, height: 28)
+                            .assistantGlassCircle(
+                                tint: assistant.inlineActivityStepsEnabled ? theme.accentColor.opacity(0.18) : nil,
+                                interactive: true,
+                                fallback: assistant.inlineActivityStepsEnabled ? theme.accentFill : Color.primary.opacity(0.06)
+                            )
+                            .contentShape(Circle())
                     }
-                }
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "Skills", bundle: .module))
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Show Activity Steps Inline", bundle: .module))
 
-            Button {
-                showProvidersSheet = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 24)
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "AI Providers & Preferences", bundle: .module))
-
-            Menu {
-                activeConversationMenuItems
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 24)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(String(localized: "Conversation Actions", bundle: .module))
-
-            Menu {
-                Button(action: createNewConversation) {
-                    Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
-                }
-                if !assistant.templateStore.templates.isEmpty {
-                    Divider()
-                    Section(String(localized: "Templates", bundle: .module)) {
-                        ForEach(assistant.templateStore.templates) { template in
-                            Button {
-                                createConversation(from: template)
-                            } label: {
-                                Text("\(template.icon) \(template.name)")
+                    Button {
+                        showSkillsSheet = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: assistant.pinnedSkillIDs.isEmpty ? "wand.and.stars" : "wand.and.stars.inverse")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(assistant.pinnedSkillIDs.isEmpty ? .primary.opacity(0.84) : theme.accentColor)
+                                .frame(width: 28, height: 28)
+                                .assistantGlassCircle(
+                                    tint: assistant.pinnedSkillIDs.isEmpty ? nil : theme.accentColor.opacity(0.18),
+                                    interactive: true,
+                                    fallback: Color.primary.opacity(0.06)
+                                )
+                            if !assistant.pinnedSkillIDs.isEmpty {
+                                Circle()
+                                    .fill(Color.orange)
+                                    .frame(width: 6.5, height: 6.5)
+                                    .offset(x: -1, y: 1)
                             }
                         }
+                        .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Skills", bundle: .module))
+
+                    Button {
+                        showProvidersSheet = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.84))
+                            .frame(width: 28, height: 28)
+                            .assistantGlassCircle(
+                                tint: nil,
+                                interactive: true,
+                                fallback: Color.primary.opacity(0.06)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "AI Providers & Preferences", bundle: .module))
+
+                    Menu {
+                        activeConversationMenuItems
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.84))
+                            .frame(width: 28, height: 28)
+                            .assistantGlassCircle(
+                                tint: nil,
+                                interactive: true,
+                                fallback: Color.primary.opacity(0.06)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 28, height: 28)
+                    .fixedSize()
+                    .help(String(localized: "Conversation Actions", bundle: .module))
+
+                    Menu {
+                        Button(action: createNewConversation) {
+                            Label(String(localized: "New Conversation", bundle: .module), systemImage: "square.and.pencil")
+                        }
+                        if !assistant.templateStore.templates.isEmpty {
+                            Divider()
+                            Section(String(localized: "Templates", bundle: .module)) {
+                                ForEach(assistant.templateStore.templates) { template in
+                                    Button {
+                                        createConversation(from: template)
+                                    } label: {
+                                        Text("\(template.icon) \(template.name)")
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button {
+                            showTemplatesSheet = true
+                        } label: {
+                            Label(String(localized: "Manage Templates…", bundle: .module), systemImage: "slider.horizontal.3")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .assistantGlassCircle(
+                                tint: theme.accentColor.opacity(0.68),
+                                interactive: true,
+                                fallback: theme.accentSolid,
+                                strokeColor: Color.white.opacity(0.22)
+                            )
+                            .contentShape(Circle())
+                    } primaryAction: {
+                        createNewConversation()
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 28, height: 28)
+                    .fixedSize()
+                    .help(String(localized: "New Conversation", bundle: .module))
                 }
-                Divider()
-                Button {
-                    showTemplatesSheet = true
-                } label: {
-                    Label(String(localized: "Manage Templates…", bundle: .module), systemImage: "slider.horizontal.3")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 24)
-                    .background(theme.accentSolid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            } primaryAction: {
-                createNewConversation()
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(String(localized: "New Conversation", bundle: .module))
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .frame(height: 52)
     }
 
     @ViewBuilder
@@ -991,12 +1041,13 @@ private struct MacHistoryToggleButton: View {
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(showSidebar ? theme.accentColor : .secondary)
-                    .frame(width: 26, height: 24)
-                    .background(
-                        showSidebar ? theme.accentFill : Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(showSidebar ? theme.accentColor : .primary.opacity(0.84))
+                    .frame(width: 28, height: 28)
+                    .assistantGlassCircle(
+                        tint: showSidebar ? theme.accentColor.opacity(0.18) : nil,
+                        interactive: true,
+                        fallback: showSidebar ? theme.accentFill : Color.primary.opacity(0.06)
                     )
 
                 if backgroundCount > 0 {
@@ -1022,24 +1073,29 @@ private struct MacProviderModelPill: View {
             showModelPopover.toggle()
         } label: {
             HStack(spacing: 6) {
-                AIProviderInlineIcon(
-                    selection: assistant.effectiveSelection(),
-                    providerStore: assistant.providerStore,
-                    size: 14
+                AIProviderBadgeView(
+                    source: AIProviderIconSource.from(
+                        selection: assistant.effectiveSelection(),
+                        store: assistant.providerStore
+                    ),
+                    size: 16
                 )
 
                 Text(assistant.activeProviderLabel)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
 
                 let model = assistant.activeModelLabel()
                 if !model.isEmpty {
-                    Text(model)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                    HStack(spacing: 4) {
+                        AIModelVendorAvatar(vendor: AIModelVendor.detect(for: model), size: 12)
+                        Text(model)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
                 }
 
                 Image(systemName: "chevron.down")
@@ -1047,8 +1103,14 @@ private struct MacProviderModelPill: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(Color.primary.opacity(0.05), in: Capsule())
+            .frame(height: 28)
+            .assistantGlassCapsule(
+                tint: nil,
+                interactive: true,
+                fallback: Color.primary.opacity(0.06),
+                strokeColor: Color.primary.opacity(0.10),
+                strokeWidth: 0.7
+            )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -1096,11 +1158,14 @@ private struct MacContextUsageButton: View {
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(textColor)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                ratio >= 0.75 ? ringColor.opacity(0.14) : Color.primary.opacity(0.05),
-                in: Capsule()
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .assistantGlassCapsule(
+                tint: ratio >= 0.75 ? ringColor.opacity(0.20) : nil,
+                interactive: true,
+                fallback: ratio >= 0.75 ? ringColor.opacity(0.14) : Color.primary.opacity(0.06),
+                strokeColor: ratio >= 0.75 ? ringColor.opacity(0.30) : Color.primary.opacity(0.10),
+                strokeWidth: 0.7
             )
             .contentShape(Capsule())
         }

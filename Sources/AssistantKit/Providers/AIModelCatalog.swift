@@ -82,51 +82,74 @@ public nonisolated struct AIModelVendor: Identifiable, Hashable, Sendable {
         self.brandKind = brandKind
     }
 
+    private static let gatewayPrefixes: Set<String> = [
+        "auto", "openrouter", "magpie", "custom", "default", "proxy", "gateway",
+    ]
+
     public static func detect(for modelID: String) -> AIModelVendor {
-        let trimmed = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let slash = trimmed.firstIndex(of: "/") {
-            let prefix = String(trimmed[..<slash]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !prefix.isEmpty {
-                return vendor(forNormalizedKey: prefix)
+        var candidate = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let slash = candidate.firstIndex(of: "/") {
+            let prefix = String(candidate[..<slash]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let remainder = String(candidate[candidate.index(after: slash)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if gatewayPrefixes.contains(prefix), !remainder.isEmpty {
+                candidate = remainder
+                continue
             }
+            if !prefix.isEmpty {
+                let matched = vendor(forNormalizedKey: prefix)
+                if matched.brandKind != nil || Self.knownVendorKeys.contains(matched.key) {
+                    return matched
+                }
+                if !remainder.isEmpty {
+                    candidate = remainder
+                    continue
+                }
+                return matched
+            }
+            candidate = remainder
         }
 
-        let lower = trimmed.lowercased()
-        if lower.hasPrefix("gpt-") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4") || lower.hasPrefix("chatgpt-") {
+        let lower = candidate.lowercased()
+        if lower.hasPrefix("gpt-") || lower.hasPrefix("gpt4") || lower.hasPrefix("gpt5") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4") || lower.hasPrefix("chatgpt-") || lower.contains("openai") {
             return vendor(forNormalizedKey: "openai")
         }
-        if lower.hasPrefix("claude") {
+        if lower.hasPrefix("claude") || lower.contains("anthropic") {
             return vendor(forNormalizedKey: "anthropic")
         }
-        if lower.hasPrefix("gemini") || lower.hasPrefix("gemma") {
+        if lower.hasPrefix("gemini") || lower.hasPrefix("gemma") || lower.contains("google") {
             return vendor(forNormalizedKey: "google")
         }
-        if lower.hasPrefix("deepseek") {
+        if lower.hasPrefix("deepseek") || lower.contains("deepseek") {
             return vendor(forNormalizedKey: "deepseek")
         }
-        if lower.hasPrefix("grok") {
+        if lower.hasPrefix("grok") || lower.contains("xai") {
             return vendor(forNormalizedKey: "xai")
         }
-        if lower.hasPrefix("qwen") || lower.hasPrefix("qwq") {
+        if lower.hasPrefix("qwen") || lower.hasPrefix("qwq") || lower.contains("qwen") || lower.contains("tongyi") {
             return vendor(forNormalizedKey: "qwen")
         }
-        if lower.hasPrefix("llama") {
+        if lower.hasPrefix("llama") || lower.contains("llama") {
             return vendor(forNormalizedKey: "meta")
         }
-        if lower.hasPrefix("mistral") || lower.hasPrefix("mixtral") || lower.hasPrefix("pixtral") || lower.hasPrefix("codestral") || lower.hasPrefix("devstral") {
+        if lower.hasPrefix("mistral") || lower.hasPrefix("mixtral") || lower.hasPrefix("pixtral") || lower.hasPrefix("codestral") || lower.hasPrefix("devstral") || lower.contains("mistral") {
             return vendor(forNormalizedKey: "mistral")
         }
-        if lower.hasPrefix("glm-") || lower.hasPrefix("glm4") || lower.hasPrefix("chatglm") {
+        if lower.hasPrefix("glm-") || lower.hasPrefix("glm4") || lower.hasPrefix("glm5") || lower.hasPrefix("chatglm") || lower.contains("zhipu") {
             return vendor(forNormalizedKey: "zhipu")
         }
-        if lower.hasPrefix("kimi") || lower.hasPrefix("moonshot") {
+        if lower.hasPrefix("kimi") || lower.hasPrefix("moonshot") || lower.contains("kimi") || lower.contains("moonshot") {
             return vendor(forNormalizedKey: "moonshot")
         }
-        if lower.hasPrefix("minimax") || lower.hasPrefix("abab") {
+        if lower.hasPrefix("minimax") || lower.hasPrefix("abab") || lower.contains("minimax") {
             return vendor(forNormalizedKey: "minimax")
         }
         return vendor(forNormalizedKey: "other")
     }
+
+    private static let knownVendorKeys: Set<String> = [
+        "openai", "anthropic", "google", "deepseek", "xai",
+        "qwen", "meta", "mistral", "zhipu", "moonshot", "minimax",
+    ]
 
     public static func vendor(forNormalizedKey rawKey: String) -> AIModelVendor {
         let key = rawKey.lowercased()

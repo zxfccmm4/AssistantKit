@@ -84,7 +84,7 @@ public struct AssistantMacProviderModelPopover: View {
         let currentVendors: [AIModelVendor] = currentInspected.map {
             AIModelCatalog.vendorGroups(for: $0.mergedModels)
         } ?? []
-        let showsBrandIcons = currentVendors.filter { $0.brandKind != nil }.count >= 2
+        let showsBrandIcons = currentVendors.contains { $0.key != "other" }
         let searching = isSearchingGlobally
 
         VStack(spacing: 0) {

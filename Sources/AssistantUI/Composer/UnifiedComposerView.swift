@@ -564,16 +564,25 @@ public struct UnifiedComposerView<LeadingSettings: View, ExtraAttachActions: Vie
         }
         #else
         content()
-            .background {
-                AssistantCardBackground(radius: radius, forceSolid: hasApproval, showsShadow: false)
-                    .shadow(
-                        color: isFocused
-                            ? theme.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
-                            : Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
-                        radius: isFocused ? 14 : 8,
-                        y: 2
-                    )
-            }
+            .assistantGlassRoundedRect(
+                cornerRadius: radius,
+                tint: hasApproval ? approvalBorderColor.opacity(0.14) : nil,
+                interactive: false,
+                fallback: theme.surfaceColor,
+                strokeColor: hasApproval
+                    ? approvalBorderColor
+                    : (isDropTargeted
+                        ? theme.accentColor
+                        : (isFocused ? theme.accentColor.opacity(0.45) : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09))),
+                strokeWidth: (hasApproval || isDropTargeted) ? 1.4 : (isFocused ? 1.0 : 0.75)
+            )
+            .shadow(
+                color: isFocused
+                    ? theme.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                    : Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                radius: isFocused ? 14 : 8,
+                y: 2
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(

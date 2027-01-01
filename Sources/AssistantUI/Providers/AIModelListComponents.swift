@@ -87,7 +87,7 @@ public struct AIModelCapabilityGlyphs: View, Equatable {
     }
 }
 
-/// Compact brand icon shown only for known multi-vendor model brands (avoids generic placeholder icon spam).
+/// Compact vendor brand icon shown for all recognized model families across pickers, pills, and headers.
 public struct AIModelVendorAvatar: View, Equatable {
     public let vendor: AIModelVendor
     public var size: CGFloat
@@ -98,15 +98,43 @@ public struct AIModelVendorAvatar: View, Equatable {
     }
 
     public var body: some View {
-        if let kind = vendor.brandKind {
-            AIProviderInlineIcon(kind: kind, size: size)
-                .frame(width: size + 3, height: size + 3)
-        } else {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 5))
-                .foregroundStyle(.quaternary)
-                .frame(width: size + 3, height: size + 3)
+        Group {
+            if let kind = vendor.brandKind {
+                AIProviderInlineIcon(kind: kind, size: size)
+            } else {
+                switch vendor.key {
+                case "qwen":
+                    Image(systemName: "sparkles")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.purple)
+                case "meta":
+                    Image(systemName: "infinity")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.blue)
+                case "mistral":
+                    Image(systemName: "wind")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.orange)
+                case "zhipu":
+                    Image(systemName: "circle.hexagongrid.fill")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                case "moonshot":
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.indigo)
+                case "minimax":
+                    Image(systemName: "waveform")
+                        .font(.system(size: size * 0.85, weight: .semibold))
+                        .foregroundStyle(.pink)
+                default:
+                    Image(systemName: "cpu")
+                        .font(.system(size: size * 0.8, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
+        .frame(width: size + 3, height: size + 3)
     }
 }
 

@@ -100,7 +100,7 @@ public struct AssistantIOSVendorModelPickerSheet: View {
             query: searchText
         )
         let query = trimmedQuery
-        let showsBrandIcons = currentVendors.filter { $0.brandKind != nil }.count >= 2
+        let showsBrandIcons = currentVendors.contains { $0.key != "other" }
         let showsVendorFilter = currentVendors.count >= 2
 
         NavigationStack {

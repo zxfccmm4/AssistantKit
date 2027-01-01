@@ -305,6 +305,7 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
             }
             #if os(macOS)
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
             #endif
             .accessibilityLabel(String(localized: "Attach", bundle: .module))
@@ -427,6 +428,7 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
         }
         #if os(macOS)
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
         #endif
     }
@@ -486,6 +488,7 @@ public struct QuickSettingBarView<LeadingContent: View, ExtraAttachContent: View
             }
             #if os(macOS)
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
             #endif
         }

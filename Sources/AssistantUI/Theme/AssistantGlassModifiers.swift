@@ -2,7 +2,7 @@
 //  AssistantGlassModifiers.swift
 //  AssistantUI
 //
-//  Shared iOS 26+ Liquid Glass modifiers with clean fallbacks for iOS 17–25 and macOS.
+//  Shared iOS 26+ / macOS 26+ Liquid Glass modifiers with clean fallbacks for older OS versions.
 //
 
 import SwiftUI
@@ -17,8 +17,8 @@ struct AssistantGlassContainer<Content: View>: View {
     }
 
     var body: some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
                 content()
             }
@@ -31,18 +31,42 @@ struct AssistantGlassContainer<Content: View>: View {
     }
 }
 
+private struct AssistantGlassCapsuleButtonStyle: ButtonStyle {
+    var tint: Color?
+    var fallback: Color
+    var strokeColor: Color?
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .assistantGlassCapsule(
+                tint: tint,
+                interactive: true,
+                fallback: fallback,
+                strokeColor: strokeColor,
+                strokeWidth: 0.75
+            )
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1.0) : 0.45)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
 extension View {
-    @ViewBuilder
-    func assistantGlassButton() -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
-            buttonStyle(.glass)
-        } else {
-            buttonStyle(.bordered)
-        }
-        #else
-        buttonStyle(.bordered)
-        #endif
+    func assistantGlassButton(
+        tint: Color? = nil,
+        fallback: Color = Color.primary.opacity(0.06),
+        strokeColor: Color? = Color.primary.opacity(0.10)
+    ) -> some View {
+        buttonStyle(
+            AssistantGlassCapsuleButtonStyle(
+                tint: tint,
+                fallback: fallback,
+                strokeColor: strokeColor
+            )
+        )
     }
 
     @ViewBuilder
@@ -53,8 +77,8 @@ extension View {
         strokeColor: Color? = nil,
         strokeWidth: CGFloat = 0.5
     ) -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
             let glass: Glass = {
                 var value = Glass.regular
                 if let tint { value = value.tint(tint) }
@@ -86,10 +110,12 @@ extension View {
     func assistantGlassCircle(
         tint: Color? = nil,
         interactive: Bool = true,
-        fallback: Color
+        fallback: Color,
+        strokeColor: Color? = Color.primary.opacity(0.10),
+        strokeWidth: CGFloat = 0.65
     ) -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
             let glass: Glass = {
                 var value = Glass.regular
                 if let tint { value = value.tint(tint) }
@@ -99,9 +125,21 @@ extension View {
             glassEffect(glass, in: .circle)
         } else {
             background(fallback, in: Circle())
+                .overlay {
+                    if let strokeColor {
+                        Circle()
+                            .strokeBorder(strokeColor, lineWidth: strokeWidth)
+                    }
+                }
         }
         #else
         background(fallback, in: Circle())
+            .overlay {
+                if let strokeColor {
+                    Circle()
+                        .strokeBorder(strokeColor, lineWidth: strokeWidth)
+                }
+            }
         #endif
     }
 
@@ -114,8 +152,8 @@ extension View {
         strokeColor: Color? = nil,
         strokeWidth: CGFloat = 0.5
     ) -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
             let glass: Glass = {
                 var value = Glass.regular
                 if let tint { value = value.tint(tint) }

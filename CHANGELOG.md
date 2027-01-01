@@ -2,6 +2,12 @@
 
 All notable changes to AssistantKit are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com) and follows [Semantic Versioning](https://semver.org).
 
+## 0.6.1 - 2027-01-02
+
+### Features
+- **macOS 26+ Liquid Glass across AssistantUI**: Enable native `GlassEffectContainer`, `.glassEffect(...)` capsules/circles/rounded rects, and a tint-safe `AssistantGlassCapsuleButtonStyle` on macOS 26+ alongside iOS 26+ inside `AssistantGlassModifiers.swift` (avoiding flat blue AppKit sheet bezels). Upgrade `AssistantMacWorkspace` (`topBar` controls wrapped in `AssistantGlassContainer` with `28×28` Liquid Glass circles, `MacProviderModelPill`, `MacContextUsageButton`, welcome model chip, quick prompt cards, and skill chips) and `UnifiedComposerView` composer card chrome on macOS 26+. Hide raw macOS menu indicators on `+`, `Tools`, `Skills`, and `⋯` Liquid Glass controls.
+- **Full model-vendor icon resolution & display**: Teach `AIModelVendor.detect(for:)` to strip gateway prefixes (`auto/`, `openrouter/`, `magpie/`, `custom/`, `default/`, `proxy/`, `gateway/`) and match vendor substrings across OpenAI, Anthropic/Claude, Google/Gemini, DeepSeek, xAI/Grok, Qwen, Meta/Llama, Mistral, Zhipu/GLM, Moonshot/Kimi, and MiniMax. Upgrade `AIModelVendorAvatar` to display crisp recognizable icons for all vendors (instead of generic dots), show vendor icons inside `MacProviderModelPill` and welcome model chips, and enable vendor avatars in macOS & iOS model pickers whenever any recognized vendor is present.
+
 ## 0.6.0 - 2027-01-02
 
 ### Features
